@@ -5,7 +5,7 @@ ARG BUILD_FROM="ghcr.io/home-assistant/amd64-base-python:3.13-alpine3.24-2026.11
 # bind-mounted into the one RUN step that needs it: nothing from it is in the
 # released image. Pinned by tag and digest; Dependabot moves both. Keep the
 # version in step with the uv set up in .github/workflows/ci.yaml.
-FROM ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d AS uv
+FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
 
 # hadolint ignore=DL3006
 FROM ${BUILD_FROM}
