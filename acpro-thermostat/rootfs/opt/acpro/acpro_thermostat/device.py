@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import socket
+import threading
 import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -35,6 +36,10 @@ SWEEP_LIMIT = 2 ** (32 - SWEEP_PREFIX) - 2
 #: Pause between probes when there are many of them, so a search is a second
 #: or two of light traffic rather than one burst.
 SWEEP_SEND_INTERVAL = 0.005
+
+#: The longest a wait for discovery replies goes without looking at whether
+#: the add-on has been asked to stop.
+STOP_CHECK_INTERVAL = 0.25
 
 
 class DeviceError(Exception):
@@ -67,8 +72,20 @@ class Transport:
     # kernel picks: the control answers to whatever address and port a request
     # came from. The container publishes no ports, so only replies to what
     # this socket sent find their way back to it.
-    def __init__(self, *, timeout: float = 2.0, bind_host: str = "0.0.0.0") -> None:  # nosec B104
+    #
+    # ``stop`` is the event that says the add-on is shutting down. Discovery
+    # can take many seconds when it searches a network, longer than the
+    # Supervisor waits before it kills an add-on it has asked to stop, so the
+    # waits discovery makes end early once the event is set.
+    def __init__(
+        self,
+        *,
+        timeout: float = 2.0,
+        bind_host: str = "0.0.0.0",  # nosec B104
+        stop: threading.Event | None = None,
+    ) -> None:
         self._timeout = timeout
+        self._stop = stop if stop is not None else threading.Event()
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._socket.settimeout(timeout)
         self._socket.bind((bind_host, 0))
@@ -85,24 +102,33 @@ class Transport:
     def send(self, datagram: bytes, address: tuple[str, int]) -> None:
         self._socket.sendto(datagram, address)
 
+    @property
+    def stopping(self) -> bool:
+        """Whether the add-on has been asked to stop."""
+        return self._stop.is_set()
+
     def pause(self, seconds: float) -> None:
         """Wait between sends; replies that arrive meanwhile stay queued."""
-        time.sleep(seconds)
+        self._stop.wait(seconds)
 
     def collect(self, duration: float) -> Iterable[tuple[bytes, tuple[str, int]]]:
-        """Yield every datagram that arrives within ``duration`` seconds."""
+        """Yield every datagram that arrives within ``duration`` seconds.
+
+        Ends early when the add-on is asked to stop.
+        """
         deadline = time.monotonic() + duration
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return
-            self._socket.settimeout(remaining)
-            try:
-                yield self._socket.recvfrom(4096)
-            except TimeoutError:
-                return
-            finally:
-                self._socket.settimeout(self._timeout)
+        try:
+            while not self.stopping:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return
+                self._socket.settimeout(min(remaining, STOP_CHECK_INTERVAL))
+                try:
+                    yield self._socket.recvfrom(4096)
+                except TimeoutError:
+                    continue
+        finally:
+            self._socket.settimeout(self._timeout)
 
     def request(
         self,
@@ -179,11 +205,16 @@ def discover(
     port: int = protocol.DEFAULT_PORT,
     duration: float = 3.0,
 ) -> list[DeviceInfo]:
-    """Probe each of ``targets`` and return the controls that answer."""
+    """Probe each of ``targets`` and return the controls that answer.
+
+    Returns nothing if the add-on is asked to stop before the probes are out.
+    """
     unsent: list[str] = []
     for index, target in enumerate(targets):
         if index:
             transport.pause(SWEEP_SEND_INTERVAL)
+        if transport.stopping:
+            return []
         try:
             transport.send(protocol.SCAN_DATAGRAM, (target, port))
         except OSError as err:

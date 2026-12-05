@@ -20,9 +20,20 @@
   network. With `device_host` empty the add-on asks the address it last found
   the panel at and, if that stays silent or on a first start, every address on
   the networks the Home Assistant host is connected to. Nothing needs setting
-  for a panel on the same network as Home Assistant. Set `device_host` if the
-  panel is on another subnet or VLAN, or if that network is larger than 510
-  addresses (a /23); the log says so when it is.
+  for a panel on the same network as Home Assistant.
+- **Before updating**, set `device_host` to the panel's address if any of
+  these is true, because the search will not reach the panel and the
+  broadcast that used to is gone: the panel is on another subnet or VLAN;
+  Home Assistant's network is larger than 510 addresses (a /23); or the host
+  reaches the LAN through a bridge or a bond, which the Supervisor does not
+  report (some Home Assistant Supervised installs). In the last two cases
+  the log says so.
+- A search that finds nothing is repeated after five minutes, then less and
+  less often, down to every half hour. The address the panel was last at is
+  asked every thirty seconds throughout.
+- Once paired with a panel the add-on keeps to it. Another device that speaks
+  the same protocol is only used if a search finds no paired panel, and one
+  that has been given the panel's old address is not taken for the panel.
 - The panel's address is now kept in the add-on's cache next to its pairing
   key, so a restart asks the panel directly instead of searching for it. A
   cache from an earlier version is still used and gains the address on the

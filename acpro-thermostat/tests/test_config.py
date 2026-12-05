@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -190,6 +191,9 @@ def test_the_supervisor_is_asked_with_the_add_ons_token(monkeypatch: pytest.Monk
         urllib.error.HTTPError("http://supervisor/network/info", 403, "Forbidden", None, None),
         urllib.error.URLError("Name does not resolve"),
         TimeoutError("timed out"),
+        # A reply cut short, by a Supervisor that restarts while answering.
+        http.client.IncompleteRead(b'{"result": "ok", "da'),
+        http.client.BadStatusLine(""),
     ],
 )
 def test_a_supervisor_that_refuses_is_not_fatal(
@@ -317,12 +321,32 @@ def test_known_hosts_skips_entries_without_an_address(tmp_path: Path) -> None:
                 "bbbbbbbbbbbb": {"key": "key-two-bbbbbbbb", "host": "192.168.1.60"},
                 "cccccccccccc": {"key": "key-333-cccccccc", "host": 5},
                 "dddddddddddd": "nonsense",
+                "eeeeeeeeeeee": {"key": "key-555-eeeeeeee", "host": "not an address"},
+                "ffffffffffff": {"key": "key-666-ffffffff", "host": "192.168.1.61\u0000"},
             }
         ),
         encoding="utf-8",
     )
 
     assert config.known_hosts(str(path)) == ["192.168.1.60"]
+
+
+def test_known_macs_are_the_controls_with_a_key(tmp_path: Path) -> None:
+    path = tmp_path / "device.json"
+    path.write_text(
+        json.dumps(
+            {
+                "502cc6aabbcc": {"key": "St8Vw1Yz4Bc7Ted6", "properties": ["Pow"]},
+                "aaaaaaaaaaaa": {"key": "key-one-aaaaaaaa", "host": "192.168.1.60"},
+                "bbbbbbbbbbbb": {"host": "192.168.1.61"},
+                "cccccccccccc": "nonsense",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert config.known_macs(str(path)) == {"502cc6aabbcc", "aaaaaaaaaaaa"}
+    assert config.known_macs(str(tmp_path / "absent.json")) == set()
 
 
 def test_no_cache_means_no_known_hosts(tmp_path: Path) -> None:
@@ -378,6 +402,14 @@ def test_unreadable_device_cache_is_ignored(tmp_path: Path) -> None:
 
     assert config.load_device_cache(str(path)) == {}
     assert config.cached_device("502cc6aabbcc", Options(), str(path)) is None
+
+
+def test_a_device_cache_that_is_not_text_is_ignored(tmp_path: Path) -> None:
+    path = tmp_path / "device.json"
+    path.write_bytes(b"\xff\xfe\x00 not UTF-8")
+
+    assert config.load_device_cache(str(path)) == {}
+    assert config.known_hosts(str(path)) == []
 
 
 def test_absent_device_cache_is_empty(tmp_path: Path) -> None:
