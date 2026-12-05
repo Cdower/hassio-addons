@@ -1,7 +1,8 @@
-"""Add-on options and the MQTT credentials handed out by the Supervisor."""
+"""Add-on options, and what the Supervisor tells the add-on about its surroundings."""
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ OPTIONS_PATH = "/data/options.json"
 STATE_PATH = "/data/device.json"
 
 SUPERVISOR_MQTT_URL = "http://supervisor/services/mqtt"
+SUPERVISOR_NETWORK_URL = "http://supervisor/network/info"
 
 LOG_LEVELS = {
     "trace": logging.DEBUG,
@@ -54,7 +56,6 @@ class Options:
     device_host: str = ""
     device_port: int = DEFAULT_PORT
     device_name: str = ""
-    broadcast_address: str = "255.255.255.255"
     scan_interval: int = 30
     request_timeout: float = 2.0
     encryption_version: int = 0
@@ -68,15 +69,6 @@ class Options:
     mqtt_discovery_prefix: str = "homeassistant"
     mqtt_topic_prefix: str = "acpro"
     log_level: str = "info"
-
-    @property
-    def discovery_targets(self) -> list[str]:
-        """Addresses the discovery probe is sent to.
-
-        A configured host is probed directly, which also works across subnets
-        where a broadcast would not be forwarded.
-        """
-        return [self.device_host] if self.device_host else [self.broadcast_address]
 
 
 def _coerce(value: Any, default: Any) -> Any:
@@ -131,26 +123,61 @@ def load_options(path: str = OPTIONS_PATH) -> Options:
     return options
 
 
-def _supervisor_mqtt() -> dict[str, Any] | None:
-    """Ask the Supervisor for the broker details of the MQTT service."""
+def _supervisor_get(url: str, what: str) -> dict[str, Any] | None:
+    """Return the ``data`` member of a Supervisor API response, or ``None``."""
     token = os.environ.get("SUPERVISOR_TOKEN")
     if not token:
         return None
 
-    request = urllib.request.Request(
-        SUPERVISOR_MQTT_URL,
-        headers={"Authorization": f"Bearer {token}"},
-    )
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
     try:
-        # SUPERVISOR_MQTT_URL is a fixed http:// constant, never user input.
+        # Only ever called with the fixed http:// constants above, never user input.
         with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310
             payload = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, json.JSONDecodeError) as err:
-        _LOGGER.warning("Could not read MQTT service details from the Supervisor: %s", err)
+    except (urllib.error.URLError, OSError, ValueError) as err:
+        _LOGGER.warning("Could not read %s from the Supervisor: %s", what, err)
         return None
 
-    data = payload.get("data")
+    data = payload.get("data") if isinstance(payload, dict) else None
     return data if isinstance(data, dict) else None
+
+
+def _supervisor_mqtt() -> dict[str, Any] | None:
+    """Ask the Supervisor for the broker details of the MQTT service."""
+    return _supervisor_get(SUPERVISOR_MQTT_URL, "MQTT service details")
+
+
+def host_interfaces(info: dict[str, Any] | None = None) -> list[ipaddress.IPv4Interface]:
+    """Return the IPv4 addresses, with their prefixes, of the Home Assistant host.
+
+    The add-on has a network of its own rather than the host's, so it cannot
+    see which networks the host is on; the Supervisor can. The primary
+    interface comes first. Loopback and link-local addresses are left out, as
+    is anything the Supervisor reports as down.
+    """
+    if info is None:
+        info = _supervisor_get(SUPERVISOR_NETWORK_URL, "the host's network details")
+    interfaces = (info or {}).get("interfaces")
+    if not isinstance(interfaces, list):
+        return []
+
+    primary: list[ipaddress.IPv4Interface] = []
+    others: list[ipaddress.IPv4Interface] = []
+    for interface in interfaces:
+        if not isinstance(interface, dict) or not interface.get("connected"):
+            continue
+        ipv4 = interface.get("ipv4")
+        addresses = ipv4.get("address") if isinstance(ipv4, dict) else None
+        for address in addresses if isinstance(addresses, list) else []:
+            try:
+                parsed = ipaddress.IPv4Interface(address)
+            except ValueError:
+                continue
+            if parsed.is_loopback or parsed.is_link_local:
+                continue
+            (primary if interface.get("primary") else others).append(parsed)
+
+    return list(dict.fromkeys(primary + others))
 
 
 def resolve_mqtt(options: Options, service: dict[str, Any] | None = None) -> MqttSettings:
@@ -186,8 +213,9 @@ def resolve_mqtt(options: Options, service: dict[str, Any] | None = None) -> Mqt
     )
 
 
-def load_device_cache(path: str = STATE_PATH) -> dict[str, Any]:
+def load_device_cache(path: str | None = None) -> dict[str, Any]:
     """Return what earlier runs learned about each control, keyed by MAC."""
+    path = path or STATE_PATH
     try:
         with open(path, encoding="utf-8") as handle:
             cached = json.load(handle)
@@ -202,19 +230,24 @@ def load_device_cache(path: str = STATE_PATH) -> dict[str, Any]:
 def save_device_cache(
     mac: str,
     *,
+    host: str,
     key: str,
     encryption_version: int,
     properties: list[str],
     options: Options,
-    path: str = STATE_PATH,
+    path: str | None = None,
 ) -> None:
-    """Remember a control's key and capabilities so a restart is quick.
+    """Remember a control's address, key and capabilities so a restart is quick.
 
     Binding is cheap but probing is not: a control that ignores requests naming
     a column it lacks costs a timeout per probe, which adds up to a slow start.
+    The address lets the next start ask the control directly instead of
+    searching the network for it.
     """
+    path = path or STATE_PATH
     cached = load_device_cache(path)
     cached[mac] = {
+        "host": host,
         "key": key,
         "encryption_version": encryption_version,
         "properties": properties,
@@ -227,6 +260,16 @@ def save_device_cache(
         _LOGGER.warning("Could not write the device cache at %s: %s", path, err)
 
 
+def known_hosts(path: str | None = None) -> list[str]:
+    """Return the addresses earlier runs found a control at."""
+    hosts: list[str] = []
+    for entry in load_device_cache(path).values():
+        host = entry.get("host") if isinstance(entry, dict) else None
+        if isinstance(host, str) and host and host not in hosts:
+            hosts.append(host)
+    return hosts
+
+
 def probe_signature(options: Options) -> list[list[str]]:
     """Identify the options that decide which columns get probed.
 
@@ -237,7 +280,7 @@ def probe_signature(options: Options) -> list[list[str]]:
     return [sorted(options.extra_properties), sorted(options.ignored_properties)]
 
 
-def cached_device(mac: str, options: Options, path: str = STATE_PATH) -> dict[str, Any] | None:
+def cached_device(mac: str, options: Options, path: str | None = None) -> dict[str, Any] | None:
     """Return the usable cache entry for ``mac``, or ``None`` if there is none."""
     entry = load_device_cache(path).get(mac)
     if not isinstance(entry, dict) or not entry.get("key"):

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import urllib.error
+import urllib.request
+from ipaddress import IPv4Interface
 from pathlib import Path
 
 import pytest
@@ -83,10 +86,132 @@ def test_scan_interval_has_a_floor(tmp_path: Path) -> None:
         config.load_options(_write(tmp_path, {"scan_interval": 1}))
 
 
-def test_a_configured_host_is_probed_directly() -> None:
-    assert Options(device_host="192.168.1.50").discovery_targets == ["192.168.1.50"]
-    assert Options().discovery_targets == ["255.255.255.255"]
-    assert Options(broadcast_address="192.168.1.255").discovery_targets == ["192.168.1.255"]
+def test_an_option_the_add_on_no_longer_has_is_ignored(tmp_path: Path) -> None:
+    """Installs from before 1.1 still carry ``broadcast_address`` in their options."""
+    path = _write(tmp_path, {"broadcast_address": "192.168.1.255", "scan_interval": 45})
+
+    assert config.load_options(path) == Options(scan_interval=45)
+
+
+def _network_info(*interfaces: dict) -> dict:
+    return {
+        "interfaces": list(interfaces),
+        "docker": {"interface": "hassio", "address": "172.30.32.0/23"},
+    }
+
+
+def _interface(*addresses: str, primary: bool = False, connected: bool = True) -> dict:
+    return {
+        "interface": "end0",
+        "type": "ethernet",
+        "enabled": True,
+        "connected": connected,
+        "primary": primary,
+        "ipv4": {"method": "auto", "address": list(addresses), "gateway": "192.168.1.1"},
+        "ipv6": None,
+    }
+
+
+def test_host_interfaces_come_from_the_supervisor() -> None:
+    info = _network_info(_interface("192.168.1.10/24", primary=True))
+
+    assert config.host_interfaces(info) == [IPv4Interface("192.168.1.10/24")]
+
+
+def test_the_primary_interface_comes_first() -> None:
+    info = _network_info(
+        _interface("10.0.0.5/24"),
+        _interface("192.168.1.10/24", primary=True),
+        _interface("172.16.0.5/24"),
+    )
+
+    assert [str(found) for found in config.host_interfaces(info)] == [
+        "192.168.1.10/24",
+        "10.0.0.5/24",
+        "172.16.0.5/24",
+    ]
+
+
+def test_interfaces_that_are_down_or_unusable_are_left_out() -> None:
+    info = _network_info(
+        _interface("192.168.9.10/24", connected=False),
+        {"interface": "wlan0", "connected": True, "primary": False, "ipv4": None},
+        _interface("169.254.10.20/16", "127.0.0.1/8", "not-an-address", "192.168.1.10/24"),
+        _interface("192.168.1.10/24"),
+        "nonsense",
+    )
+
+    assert config.host_interfaces(info) == [IPv4Interface("192.168.1.10/24")]
+
+
+@pytest.mark.parametrize("info", [{}, {"interfaces": None}, {"interfaces": "eth0"}])
+def test_an_unexpected_network_answer_yields_no_interfaces(info: dict) -> None:
+    assert config.host_interfaces(info) == []
+
+
+def test_without_a_supervisor_there_are_no_interfaces(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+
+    assert config.host_interfaces() == []
+
+
+class _Response:
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self) -> _Response:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        pass
+
+
+def test_the_supervisor_is_asked_with_the_add_ons_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[str, str | None]] = []
+
+    def fake_urlopen(request: urllib.request.Request, timeout: float) -> _Response:
+        seen.append((request.full_url, request.get_header("Authorization")))
+        body = {"result": "ok", "data": _network_info(_interface("192.168.1.10/24"))}
+        return _Response(json.dumps(body).encode())
+
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "t0ken")
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    assert config.host_interfaces() == [IPv4Interface("192.168.1.10/24")]
+    assert seen == [("http://supervisor/network/info", "Bearer t0ken")]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        urllib.error.HTTPError("http://supervisor/network/info", 403, "Forbidden", None, None),
+        urllib.error.URLError("Name does not resolve"),
+        TimeoutError("timed out"),
+    ],
+)
+def test_a_supervisor_that_refuses_is_not_fatal(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    def fake_urlopen(request: urllib.request.Request, timeout: float) -> _Response:
+        raise failure
+
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "t0ken")
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    assert config.host_interfaces() == []
+
+
+@pytest.mark.parametrize("body", [b"not json", b"[1, 2]", b'{"result": "ok", "data": []}'])
+def test_a_malformed_supervisor_answer_is_not_fatal(
+    monkeypatch: pytest.MonkeyPatch, body: bytes
+) -> None:
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "t0ken")
+    monkeypatch.setattr(urllib.request, "urlopen", lambda request, timeout: _Response(body))
+
+    assert config.host_interfaces() == []
 
 
 def test_supervisor_service_supplies_the_broker() -> None:
@@ -138,6 +263,7 @@ def test_device_cache_round_trip(tmp_path: Path) -> None:
 
     config.save_device_cache(
         "502cc6aabbcc",
+        host="192.168.1.50",
         key="St8Vw1Yz4Bc7Ted6",
         encryption_version=2,
         properties=["Pow", "Mod", "SetTem"],
@@ -147,6 +273,7 @@ def test_device_cache_round_trip(tmp_path: Path) -> None:
 
     entry = config.cached_device("502cc6aabbcc", options, path)
 
+    assert entry["host"] == "192.168.1.50"
     assert entry["key"] == "St8Vw1Yz4Bc7Ted6"
     assert entry["encryption_version"] == 2
     assert entry["properties"] == ["Pow", "Mod", "SetTem"]
@@ -157,6 +284,7 @@ def test_device_cache_keeps_other_controls(tmp_path: Path) -> None:
     options = Options()
     config.save_device_cache(
         "aaaaaaaaaaaa",
+        host="192.168.1.50",
         key="key-one-aaaaaaaa",
         encryption_version=1,
         properties=["Pow"],
@@ -166,6 +294,7 @@ def test_device_cache_keeps_other_controls(tmp_path: Path) -> None:
 
     config.save_device_cache(
         "bbbbbbbbbbbb",
+        host="192.168.1.51",
         key="key-two-bbbbbbbb",
         encryption_version=1,
         properties=["Pow"],
@@ -174,6 +303,30 @@ def test_device_cache_keeps_other_controls(tmp_path: Path) -> None:
     )
 
     assert set(config.load_device_cache(path)) == {"aaaaaaaaaaaa", "bbbbbbbbbbbb"}
+    assert config.known_hosts(path) == ["192.168.1.50", "192.168.1.51"]
+
+
+def test_known_hosts_skips_entries_without_an_address(tmp_path: Path) -> None:
+    """A cache written before 1.1 has the key but not where the control was."""
+    path = tmp_path / "device.json"
+    path.write_text(
+        json.dumps(
+            {
+                "502cc6aabbcc": {"key": "St8Vw1Yz4Bc7Ted6", "properties": ["Pow"]},
+                "aaaaaaaaaaaa": {"key": "key-one-aaaaaaaa", "host": "192.168.1.60"},
+                "bbbbbbbbbbbb": {"key": "key-two-bbbbbbbb", "host": "192.168.1.60"},
+                "cccccccccccc": {"key": "key-333-cccccccc", "host": 5},
+                "dddddddddddd": "nonsense",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert config.known_hosts(str(path)) == ["192.168.1.60"]
+
+
+def test_no_cache_means_no_known_hosts(tmp_path: Path) -> None:
+    assert config.known_hosts(str(tmp_path / "absent.json")) == []
 
 
 def test_changing_the_probe_options_discards_cached_capabilities(tmp_path: Path) -> None:
@@ -181,6 +334,7 @@ def test_changing_the_probe_options_discards_cached_capabilities(tmp_path: Path)
     path = str(tmp_path / "device.json")
     config.save_device_cache(
         "502cc6aabbcc",
+        host="192.168.1.50",
         key="St8Vw1Yz4Bc7Ted6",
         encryption_version=1,
         properties=["Pow", "Mod", "SetTem", "Lig"],
@@ -198,6 +352,7 @@ def test_reordering_the_probe_options_keeps_the_cache(tmp_path: Path) -> None:
     path = str(tmp_path / "device.json")
     config.save_device_cache(
         "502cc6aabbcc",
+        host="192.168.1.50",
         key="St8Vw1Yz4Bc7Ted6",
         encryption_version=1,
         properties=["Pow"],
