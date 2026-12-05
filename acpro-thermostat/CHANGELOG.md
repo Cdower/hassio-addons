@@ -27,6 +27,11 @@
   key, so a restart asks the panel directly instead of searching for it. A
   cache from an earlier version is still used and gains the address on the
   first start.
+- The MQTT broker and the host's networks are now asked for over the unix
+  socket the Supervisor gives each add-on, rather than over `http://supervisor`
+  with the add-on's token, which the Supervisor has deprecated and logs a
+  warning about. A Supervisor too old to offer a socket is still asked the
+  earlier way.
 - The service is now registered under s6-overlay's `user-bundles.d`, which
   ends the deprecation warning at start-up and stops s6-overlay writing to
   `/etc` on every start.

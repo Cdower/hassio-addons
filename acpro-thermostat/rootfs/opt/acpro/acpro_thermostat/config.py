@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import logging
 import os
+import socket
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from .protocol import DEFAULT_PORT
@@ -20,6 +24,9 @@ STATE_PATH = "/data/device.json"
 
 SUPERVISOR_MQTT_URL = "http://supervisor/services/mqtt"
 SUPERVISOR_NETWORK_URL = "http://supervisor/network/info"
+
+#: Seconds the Supervisor gets to answer, whichever way it is asked.
+SUPERVISOR_TIMEOUT = 10
 
 LOG_LEVELS = {
     "trace": logging.DEBUG,
@@ -123,19 +130,83 @@ def load_options(path: str = OPTIONS_PATH) -> Options:
     return options
 
 
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    """An HTTP connection made over a unix socket instead of TCP."""
+
+    def __init__(self, path: str, host: str, timeout: float) -> None:
+        super().__init__(host, timeout=timeout)
+        self._path = path
+
+    def connect(self) -> None:
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self._path)
+
+
+def _supervisor_socket() -> str | None:
+    """Return the unix socket the Supervisor listens on for this add-on, if it has one.
+
+    A Supervisor from 2026.11.1 on mounts one into the add-on and names it in
+    ``SUPERVISOR_SOCKET``. An older one sets nothing, and neither does a newer
+    one for an add-on whose slug makes the path too long for a socket.
+    """
+    path = os.environ.get("SUPERVISOR_SOCKET")
+    return path if path and Path(path).is_socket() else None
+
+
+def _read_over_socket(path: str, url: str) -> bytes:
+    """Return the body of the Supervisor's answer to ``url``, asked over its socket.
+
+    The socket is this add-on's alone, which is how the Supervisor knows who
+    is asking: it never reads a token here, so none is sent.
+    """
+    target = urllib.parse.urlsplit(url)
+    connection = _UnixHTTPConnection(path, target.netloc, SUPERVISOR_TIMEOUT)
+    try:
+        connection.request("GET", target.path)
+        response = connection.getresponse()
+        if not 200 <= response.status < 300:
+            # What urlopen() raises for the same answer over TCP.
+            raise urllib.error.HTTPError(
+                url, response.status, response.reason, response.headers, None
+            )
+        return response.read()
+    finally:
+        connection.close()
+
+
+def _read_over_tcp(url: str, token: str) -> bytes:
+    """Return the body of the Supervisor's answer to ``url``, asked with the add-on's token."""
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+    # Only ever called with the fixed http:// constants above, never user input.
+    with urllib.request.urlopen(request, timeout=SUPERVISOR_TIMEOUT) as response:  # nosec B310
+        return response.read()
+
+
 def _supervisor_get(url: str, what: str) -> dict[str, Any] | None:
-    """Return the ``data`` member of a Supervisor API response, or ``None``."""
+    """Return the ``data`` member of a Supervisor API response, or ``None``.
+
+    The Supervisor's unix socket is used when the add-on was given one. Calling
+    ``http://supervisor`` with ``SUPERVISOR_TOKEN`` is how it was done before
+    there was a socket; the Supervisor now logs that as deprecated, so it is
+    kept only for a Supervisor that offers nothing else. A request that fails
+    on the socket is not repeated over TCP.
+    """
+    socket_path = _supervisor_socket()
     token = os.environ.get("SUPERVISOR_TOKEN")
-    if not token:
+    if not socket_path and not token:
         return None
 
-    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
     try:
-        # Only ever called with the fixed http:// constants above, never user input.
-        with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310
-            payload = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, ValueError) as err:
-        _LOGGER.warning("Could not read %s from the Supervisor: %s", what, err)
+        body = _read_over_socket(socket_path, url) if socket_path else _read_over_tcp(url, token)
+        payload = json.loads(body.decode("utf-8"))
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as err:
+        if socket_path:
+            _LOGGER.warning(
+                "Could not read %s from the Supervisor over %s: %s", what, socket_path, err
+            )
+        else:
+            _LOGGER.warning("Could not read %s from the Supervisor: %s", what, err)
         return None
 
     data = payload.get("data") if isinstance(payload, dict) else None
