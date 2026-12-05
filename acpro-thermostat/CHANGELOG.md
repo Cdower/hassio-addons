@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the Home Assistant base image from 3.13-alpine3.24-2026.08.0 to 3.13-alpine3.24-2026.11.0.
+
 ## [1.0.1] - 2026-11-24
 
 ### Changed
