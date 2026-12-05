@@ -41,9 +41,6 @@ def runtime_packages(lock_text):
     return shipped
 
 
-VERSION = re.compile(r"\d+\.\d+")
-
-
 def entries(notes):
     """Split changelog text into its entries: each list item with the lines
     it wraps onto, and each other paragraph."""
@@ -64,19 +61,22 @@ def describe(old_lock, new_lock, already_written=""):
     """Return a changelog line for the packages that differ between two
     uv.lock texts, or None when nothing changed. A package is skipped when an
     entry in `already_written` (the Unreleased notes so far) names it
-    together with a version number: someone described that update by hand,
-    usually with more to say. The name alone is not enough, because package
-    names are also ordinary words ("Fixed the cryptography error ...",
-    "Requests to the device ...") and such a sentence says nothing about the
-    version that ships.
+    together with the version that now ships (for a removed package, the
+    version that went): someone described that update by hand, usually with
+    more to say. The name alone is not enough, because package names are also
+    ordinary words ("Fixed the cryptography error ...", "Requests to the
+    device ..."), and nor is the name beside some other number, such as a
+    base image tag in the same entry.
     """
     old, new = runtime_packages(old_lock), runtime_packages(new_lock)
-    written = [entry for entry in entries(already_written) if VERSION.search(entry)]
+    written = entries(already_written)
 
     def mentioned(name):
         spelled = "[-_.]".join(re.escape(part) for part in re.split(r"[-_.]+", name))
-        pattern = re.compile(rf"(?i)(?<![\w-]){spelled}(?![\w-])")
-        return any(pattern.search(entry) for entry in written)
+        named = re.compile(rf"(?i)(?<![\w-]){spelled}(?![\w-])")
+        version = re.escape(new.get(name) or old[name])
+        versioned = re.compile(rf"(?<![\w.]){version}(?![\w]|\.\w)")
+        return any(named.search(entry) and versioned.search(entry) for entry in written)
 
     changes = []
     for name in sorted(old.keys() | new.keys()):

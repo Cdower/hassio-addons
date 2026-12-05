@@ -161,8 +161,9 @@ included:
   version changed. Test-only packages are left out.
 - If an update changes behaviour, write a proper entry on its PR, naming the
   package and its new version. Bump leaves out a package when an Unreleased
-  entry names it together with a version number. A sentence that only
-  happens to use the package's name does not count.
+  entry names it together with the version that now ships. A sentence that
+  only happens to use the package's name does not count, and neither does an
+  entry written for an older version.
 - Build-time tools (uv, GitHub Actions, the prek hooks) never reach the image
   and get no entry.
 
