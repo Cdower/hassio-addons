@@ -95,7 +95,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run Add-on Lint
-        uses: frenck/action-app-linter@d51677290aef26cdfc835271dd3c7343ce502809  # v2.21.2
+        uses: frenck/action-app-linter@479f4f053b96ed00a83ce2c7d8f858e22475aa98  # v2.21.3
         with:
           community: false
           path: "./${{ matrix.addon }}"
@@ -110,7 +110,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Run prek hooks
-        uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3  # v3.1.1
+        uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2  # v3.1.2
         with:
           # The newest prek this pinned action release bundles a checksum
           # for, so the download is always verified. The default, `latest`,
