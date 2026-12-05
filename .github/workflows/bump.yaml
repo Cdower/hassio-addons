@@ -97,6 +97,9 @@ jobs:
           set -euo pipefail
           VERSION="${INPUT_VERSION}"
           if [[ -z "${VERSION}" ]]; then
+            # First, so that a current version with no successor (`dev`, a
+            # pre-release) is reported as that, not as an unreleased one.
+            VERSION=$(python3 -I .github/scripts/next-version.py)
             # The next version counts on from the last release. If the current
             # one was never released (a bump merged, Release not yet run),
             # counting on would skip it without anyone having asked for that.
@@ -106,7 +109,6 @@ jobs:
                    "Bump again and fill in the version to move past it."
               exit 1
             fi
-            VERSION=$(python3 -I .github/scripts/next-version.py)
             echo "::notice::No version given: ${ADDON} goes from ${CURRENT} to ${VERSION}"
           fi
 
