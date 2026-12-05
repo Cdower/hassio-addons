@@ -4,9 +4,9 @@ Reads ADDON, VERSION and TODAY from the environment and rewrites
 <addon>/config.yaml and <addon>/CHANGELOG.md in place. With PREVIOUS_TAG set
 to the add-on's last release tag, it first adds a line to the Unreleased
 section for any shipped Python package whose version differs between that
-tag's <addon>/uv.lock and the current one and that the section does not
-already mention, so dependency updates reach the release notes without each
-Dependabot PR having to write one. Writes a `warning`
+tag's <addon>/uv.lock and the current one, unless an entry there already
+names the package with the version that now ships, so dependency updates
+reach the release notes without each Dependabot PR having to write one. Writes a `warning`
 output to GITHUB_OUTPUT describing anything the author needs to fix by hand
 (an empty or missing Unreleased section), or an empty string when the bump
 was clean. Used by .github/workflows/bump.yaml.

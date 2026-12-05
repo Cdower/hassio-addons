@@ -41,18 +41,42 @@ def runtime_packages(lock_text):
     return shipped
 
 
+def entries(notes):
+    """Split changelog text into its entries: each list item with the lines
+    it wraps onto, and each other paragraph."""
+    found, current = [], []
+    for line in notes.splitlines():
+        starts_item = re.match(r"\s*[-*+] ", line) is not None
+        if current and (starts_item or not line.strip() or line.startswith("#")):
+            found.append(" ".join(current))
+            current = []
+        if line.strip() and not line.startswith("#"):
+            current.append(line.strip())
+    if current:
+        found.append(" ".join(current))
+    return found
+
+
 def describe(old_lock, new_lock, already_written=""):
     """Return a changelog line for the packages that differ between two
-    uv.lock texts, or None when nothing changed. A package `already_written`
-    (the Unreleased notes so far) names is skipped: someone described that
-    update by hand, usually with more to say.
+    uv.lock texts, or None when nothing changed. A package is skipped when an
+    entry in `already_written` (the Unreleased notes so far) names it
+    together with the version that now ships (for a removed package, the
+    version that went): someone described that update by hand, usually with
+    more to say. The name alone is not enough, because package names are also
+    ordinary words ("Fixed the cryptography error ...", "Requests to the
+    device ..."), and nor is the name beside some other number, such as a
+    base image tag in the same entry.
     """
     old, new = runtime_packages(old_lock), runtime_packages(new_lock)
+    written = entries(already_written)
 
     def mentioned(name):
         spelled = "[-_.]".join(re.escape(part) for part in re.split(r"[-_.]+", name))
-        pattern = rf"(?i)(?<![\w-]){spelled}(?![\w-])"
-        return re.search(pattern, already_written) is not None
+        named = re.compile(rf"(?i)(?<![\w-]){spelled}(?![\w-])")
+        version = re.escape(new.get(name) or old[name])
+        versioned = re.compile(rf"(?<![\w.]){version}(?![\w]|\.\w)")
+        return any(named.search(entry) and versioned.search(entry) for entry in written)
 
     changes = []
     for name in sorted(old.keys() | new.keys()):
