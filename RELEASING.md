@@ -106,10 +106,10 @@ workflow from** instead of filling in `ref`. That runs the tag's own copy of
 
 To rebuild and push images without cutting a new release — a base image moved,
 or a push failed partway — run the **Deploy** workflow directly (Actions →
-Deploy → Run workflow) with the add-on slug. It publishes the version in that
-add-on's `config.yaml`; the optional `version` input overrides it, and the
-optional `ref` input builds a specific tag or commit rather than the default
-branch.
+Deploy → Run workflow) and pick the add-on from the dropdown. It publishes the
+version in that add-on's `config.yaml`; the optional `version` input overrides
+it, and the optional `ref` input builds a specific tag or commit rather than
+the default branch.
 
 ## Letting the Bump workflow open its PR
 

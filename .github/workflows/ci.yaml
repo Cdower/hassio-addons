@@ -66,6 +66,7 @@ jobs:
         env:
           WORKFLOWS: >-
             .github/workflows/bump.yaml
+            .github/workflows/deploy.yaml
             .github/workflows/release.yaml
         run: |
           slugs=$(
