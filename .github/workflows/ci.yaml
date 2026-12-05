@@ -99,6 +99,26 @@ jobs:
         with:
           community: false
           path: "./${{ matrix.addon }}"
+      - name: Check that the AppArmor profile parses
+        # The Supervisor will not install or update an add-on whose profile
+        # fails to load, and nothing else here reads apparmor.txt. This parses
+        # and compiles the profile without loading it.
+        env:
+          ADDON: ${{ matrix.addon }}
+        run: |
+          set -euo pipefail
+          profile="${ADDON}/apparmor.txt"
+          if [[ ! -f "${profile}" ]]; then
+            echo "${ADDON} ships no AppArmor profile"
+            exit 0
+          fi
+          parser=$(command -v apparmor_parser || echo /usr/sbin/apparmor_parser)
+          if [[ ! -x "${parser}" ]]; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends apparmor
+          fi
+          "${parser}" --skip-kernel-load --skip-cache --skip-read-cache "${profile}"
+          echo "${profile} parses"
 
   lint-prek:
     name: Prek
@@ -241,11 +261,24 @@ jobs:
             aarch64) echo "platform=linux/arm64/v8" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::Unsupported architecture ${ARCHITECTURE}"; exit 1 ;;
           esac
+      # An add-on with an AppArmor profile of its own can ship a script that
+      # starts its image under the same restrictions (see
+      # acpro-thermostat/tests/confined-start.sh). CI cannot load the profile
+      # itself, so this is what catches a change that the profile would break.
+      - name: Look for a confined start-up check
+        id: confined
+        env:
+          ADDON: ${{ matrix.addon }}
+        run: |
+          script="./${ADDON}/tests/confined-start.sh"
+          if [[ -x "${script}" ]]; then
+            echo "script=${script}" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build (smoke test, no push)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           push: false
-          # Loaded into the runner's Docker so the step below can look inside.
+          # Loaded into the runner's Docker so the steps below can run it.
           load: true
           tags: ci/${{ matrix.addon }}:${{ matrix.architecture }}
           context: ${{ steps.info.outputs.target }}
@@ -262,6 +295,13 @@ jobs:
             BUILD_REF=${{ github.sha }}
             BUILD_REPOSITORY=${{ github.repository }}
             BUILD_VERSION=ci
+      - name: Start the image under its AppArmor profile's restrictions
+        if: steps.confined.outputs.script != ''
+        env:
+          SCRIPT: ${{ steps.confined.outputs.script }}
+          IMAGE: ci/${{ matrix.addon }}:${{ matrix.architecture }}
+        run: |
+          "${SCRIPT}" "${IMAGE}"
       - name: Check the test pins against the image
         # An add-on whose `test` dependency group mirrors packages its base
         # image ships names that image's Python in a `# image-python:` line of
