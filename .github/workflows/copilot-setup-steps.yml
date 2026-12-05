@@ -2,7 +2,8 @@
 name: Copilot Setup Steps
 
 # Setup steps for GitHub Copilot: installs the toolchain CI uses (uv, each
-# add-on's Python and locked dependencies, prek) before Copilot starts work.
+# add-on's Python and locked dependencies, the custom integrations' test
+# environments, prek) before Copilot starts work.
 
 # yamllint disable-line rule:truthy
 on:
@@ -50,13 +51,21 @@ jobs:
           enable-cache: true
       - name: Install add-on environments and dev tools
         # Each add-on's Python (from its .python-version) and locked test
-        # dependencies, as the tests run in CI, plus prek for the lint hooks.
+        # dependencies, and each custom integration's test environment
+        # (tests/<integration>), as the tests run in CI, plus prek for the
+        # lint hooks.
         run: |
           shopt -s nullglob
           for pyproject in */pyproject.toml; do
             addon="${pyproject%/pyproject.toml}"
             echo "::group::${addon}"
             uv sync --project "${addon}" --locked --group test
+            echo "::endgroup::"
+          done
+          for pyproject in tests/*/pyproject.toml; do
+            suite="${pyproject%/pyproject.toml}"
+            echo "::group::${suite}"
+            uv sync --project "${suite}" --locked
             echo "::endgroup::"
           done
           uv tool install prek
