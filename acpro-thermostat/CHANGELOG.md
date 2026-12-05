@@ -30,8 +30,7 @@
 - The service is now registered under s6-overlay's `user-bundles.d`, which
   ends the deprecation warning at start-up and stops s6-overlay writing to
   `/etc` on every start.
-- Updated the Home Assistant base image from 2026.08.0 to 2026.11.0 (Python
-  3.13 on Alpine 3.24, as before).
+- Updated the Home Assistant base image from 3.13-alpine3.24-2026.08.0 to 3.13-alpine3.24-2026.11.0.
 
 ### Removed
 

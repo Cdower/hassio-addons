@@ -6,13 +6,24 @@
 #   comments), grouped into one PR a week;
 # - each add-on's Python dependencies (pyproject.toml + uv.lock, runtime and
 #   the CI-only `test` group alike);
+# - the test environment of the custom integration under tests/;
 # - the uv image the add-ons' Dockerfiles build with.
 #
-# Not Dependabot's to move: the Calibre-Web NextGen base image (the Base image
-# workflow, which also reports upstream drift the add-on must be checked
-# against), the bundled Tailscale client (the Tailscale workflow), the add-on
-# base images pinned through build.yaml / `ARG BUILD_FROM` (Dependabot only
-# reads literal `FROM` lines), and the prek hooks in prek.toml.
+# Not Dependabot's to move, because it only reads literal `FROM` lines and
+# knows neither prek.toml nor a tarball pinned by hash. The Pins workflow
+# covers the AC Pro Thermostat base image (build.yaml / `ARG BUILD_FROM`) and
+# the prek hooks; the Base image workflow covers the Calibre-Web NextGen base
+# image and reports the upstream drift the add-on must be checked against; the
+# Tailscale workflow covers the bundled Tailscale client. prek itself follows
+# the prek-action pin (see ci.yaml).
+#
+# Keep requirement names in pyproject.toml lower case: Dependabot's uv updater
+# matches them case-sensitively and fails on a mixed-case pin.
+#
+# The Dependabot watch workflow reports update runs that failed, and updates
+# listed here that stopped running, which otherwise goes unnoticed: neither
+# opens a PR. It reads this file, so it needs no change when an entry is
+# added or removed.
 #
 # The cooldown waits a week after a release before proposing it, so a version
 # that is yanked or found compromised within days never reaches a PR.
@@ -39,9 +50,23 @@ updates:
       # The `test` group pins these to the versions the base image's /lsiopy
       # ships, so the tests see what the add-on's scripts see. They move with
       # the base image (see .claude/skills/update-base-image/SKILL.md), not
-      # on their own.
+      # with each new release, so version updates are ignored.
+      #
+      # Security updates are not: an entry that names `update-types` leaves
+      # them alone, where one that names only the dependency ignores every
+      # version and makes the security update fail with nothing to propose.
+      # A security update moves the pin past what the image ships; CI's build
+      # job allows that with a warning (.github/scripts/check-image-pins.py).
       - dependency-name: cryptography
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
       - dependency-name: werkzeug
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
 
   - package-ecosystem: uv
     directory: /acpro-thermostat
@@ -50,16 +75,33 @@ updates:
     cooldown:
       default-days: 7
 
-  - package-ecosystem: docker
-    directory: /calibre-web-automated
+  # The Sleeptracker integration's test environment. Its one direct pin, the
+  # custom-component test harness, pins the Home Assistant release the tests
+  # run against, so this is also what moves that forward.
+  - package-ecosystem: uv
+    directory: /tests/sleeptracker
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    groups:
+      sleeptracker-tests:
+        patterns:
+          - "*"
 
+  # Both add-ons build with the same uv image and CI requires them to agree
+  # (the tests run on the uv version the Dockerfiles pin), so the two
+  # directories are one entry and one group: a bump arrives as a single PR
+  # that moves both Dockerfiles together.
   - package-ecosystem: docker
-    directory: /acpro-thermostat
+    directories:
+      - /calibre-web-automated
+      - /acpro-thermostat
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    groups:
+      docker:
+        patterns:
+          - "*"
