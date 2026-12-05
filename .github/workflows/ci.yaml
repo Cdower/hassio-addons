@@ -267,7 +267,9 @@ jobs:
         # image ships names that image's Python in a `# image-python:` line of
         # pyproject.toml. This lists what the built image really has and fails
         # when a mirrored pin has fallen behind it, which happens when a base
-        # image update moves a package.
+        # image update moves a package. A pin ahead of the image only warns:
+        # a security update puts it there while the image still ships a
+        # version with an advisory.
         env:
           ADDON: ${{ matrix.addon }}
           IMAGE: ci/${{ matrix.addon }}:${{ matrix.architecture }}

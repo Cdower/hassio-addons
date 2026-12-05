@@ -118,7 +118,10 @@ corresponding add-on code/tests must be updated:
   `calibre-web-automated/pyproject.toml` to match and run
   `uv lock --project calibre-web-automated`. CI's build job checks this: it
   lists the built image's packages in the job summary and fails when either
-  pin disagrees, so no image pull is needed to find the versions.
+  pin is behind the image, so no image pull is needed to find the versions.
+  A pin ahead of the image only warns: a Dependabot security update put it
+  there because the image's version has an advisory. Leave it, unless the
+  new image has caught up with or passed it.
 
 ## 6. Gate
 

@@ -50,9 +50,23 @@ updates:
       # The `test` group pins these to the versions the base image's /lsiopy
       # ships, so the tests see what the add-on's scripts see. They move with
       # the base image (see .claude/skills/update-base-image/SKILL.md), not
-      # on their own.
+      # with each new release, so version updates are ignored.
+      #
+      # Security updates are not: an entry that names `update-types` leaves
+      # them alone, where one that names only the dependency ignores every
+      # version and makes the security update fail with nothing to propose.
+      # A security update moves the pin past what the image ships; CI's build
+      # job allows that with a warning (.github/scripts/check-image-pins.py).
       - dependency-name: cryptography
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
       - dependency-name: werkzeug
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
 
   - package-ecosystem: uv
     directory: /acpro-thermostat
