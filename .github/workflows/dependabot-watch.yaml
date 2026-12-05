@@ -71,7 +71,10 @@ jobs:
           # had a full week to run. Taking the file's state, not when each
           # entry was written, also keeps a reshaped entry (two docker
           # entries folded into one with `directories:`) checked throughout.
-          previous=$(git rev-list -1 --before="${since}" HEAD)
+          # --first-parent follows the default branch's own commits: a
+          # merged PR's commits carry the dates they were written, which
+          # can be well before the merge put them (and a new entry) here.
+          previous=$(git rev-list -1 --first-parent --before="${since}" HEAD)
           if [[ -n "${previous}" ]] \
             && git cat-file -e "${previous}:.github/dependabot.yml" 2>/dev/null; then
             git show "${previous}:.github/dependabot.yml" \
