@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from ipaddress import IPv4Interface
 from typing import Any
 
@@ -26,7 +28,9 @@ class FakeControl:
         version: int = 1,
         supported: dict[str, int] | None = None,
         strict: bool = True,
+        mac: str = MAC,
     ) -> None:
+        self.mac = mac
         self.version = version
         self.supported = supported or {"Pow": 1, "Mod": 1, "SetTem": 22}
         # A strict control drops any request naming a column it does not have;
@@ -53,7 +57,7 @@ class FakeControl:
             self.bound = True
             return self._reply(
                 protocol.generic_cipher(self.version),
-                {"t": "bindok", "mac": MAC, "key": DEVICE_KEY},
+                {"t": "bindok", "mac": self.mac, "key": DEVICE_KEY},
             )
 
         device_cipher = protocol.make_cipher(DEVICE_KEY, self.version)
@@ -70,7 +74,7 @@ class FakeControl:
         known = [name for name in columns if name in self.supported]
         return self._reply(
             cipher,
-            {"t": "dat", "mac": MAC, "cols": known, "dat": [self.supported[c] for c in known]},
+            {"t": "dat", "mac": self.mac, "cols": known, "dat": [self.supported[c] for c in known]},
         )
 
     def _command(self, cipher: protocol.Cipher, request: dict[str, Any]) -> bytes:
@@ -82,7 +86,7 @@ class FakeControl:
             cipher,
             {
                 "t": "res",
-                "mac": MAC,
+                "mac": self.mac,
                 "opt": accepted,
                 "val": [self.supported[name] for name in accepted],
             },
@@ -91,17 +95,16 @@ class FakeControl:
     def _scan_pack(self) -> dict[str, Any]:
         return {
             "t": "dev",
-            "mac": MAC,
+            "mac": self.mac,
             "name": "Hallway",
             "brand": "acpro",
             "model": "WK-010WD1",
             "ver": "V1.2.1",
         }
 
-    @staticmethod
-    def _reply(cipher: protocol.Cipher, pack: dict[str, Any]) -> bytes:
+    def _reply(self, cipher: protocol.Cipher, pack: dict[str, Any]) -> bytes:
         encoded, tag = cipher.encrypt(pack)
-        envelope: dict[str, Any] = {"t": "pack", "i": 1, "uid": 0, "cid": MAC, "pack": encoded}
+        envelope: dict[str, Any] = {"t": "pack", "i": 1, "uid": 0, "cid": self.mac, "pack": encoded}
         if tag is not None:
             envelope["tag"] = tag
         return json.dumps(envelope).encode()
@@ -110,21 +113,31 @@ class FakeControl:
 class FakeTransport:
     """Implements the bits of :class:`Transport` the code under test uses."""
 
-    def __init__(self, control: FakeControl, *, host: str = HOST) -> None:
+    def __init__(
+        self,
+        control: FakeControl,
+        *,
+        host: str = HOST,
+        others: dict[str, FakeControl] | None = None,
+    ) -> None:
         self.control = control
         self.host = host
+        #: Every device on the pretend network, by address.
+        self.devices = {host: control, **(others or {})}
         self.sent: list[str] = []
         self.pauses = 0
+        self.stopping = False
         self._inbox: list[tuple[bytes, tuple[str, int]]] = []
 
     def send(self, datagram: bytes, address: tuple[str, int]) -> None:
         self.sent.append(address[0])
-        # Like the real thing, the control only hears what is sent to it.
-        if address[0] != self.host:
+        # Like the real thing, a device only hears what is sent to it.
+        device = self.devices.get(address[0])
+        if device is None:
             return
-        reply = self.control.handle(datagram)
+        reply = device.handle(datagram)
         if reply is not None:
-            self._inbox.append((reply, (self.host, address[1])))
+            self._inbox.append((reply, address))
 
     def pause(self, _seconds: float) -> None:
         self.pauses += 1
@@ -134,7 +147,8 @@ class FakeTransport:
             yield self._inbox.pop(0)
 
     def request(self, datagram: bytes, address: tuple[str, int], *, retries: int = 3):
-        reply = self.control.handle(datagram)
+        device = self.devices.get(address[0])
+        reply = device.handle(datagram) if device is not None else None
         if reply is None:
             raise DeviceError(f"No usable reply from {address[0]}:{address[1]}")
         return protocol.parse_envelope(reply)
@@ -447,3 +461,35 @@ def test_probe_uses_fewer_retries_than_a_normal_read(control: FakeControl) -> No
 
     assert probe_retries == [device_module.PROBE_RETRIES]
     assert seen == [device_module.DEFAULT_RETRIES]
+
+
+def test_a_stop_request_ends_the_wait_for_replies() -> None:
+    stop = threading.Event()
+    timer = threading.Timer(0.1, stop.set)
+    with device_module.Transport(timeout=0.2, bind_host="127.0.0.1", stop=stop) as transport:
+        timer.start()
+        started = time.monotonic()
+        found = device_module.discover(transport, targets=["127.0.0.1"], port=9, duration=30)
+        elapsed = time.monotonic() - started
+    timer.join()
+
+    assert found == []
+    assert elapsed < 5
+
+
+def test_a_stop_request_ends_a_search_between_probes() -> None:
+    transport = FakeTransport(FakeControl())
+    transport.stopping = True
+
+    found = device_module.discover(transport, targets=["192.168.1.1", "192.168.1.2", HOST])
+
+    assert found == []
+    assert transport.sent == []
+
+
+def test_without_a_stop_request_the_wait_runs_its_course() -> None:
+    with device_module.Transport(timeout=0.2, bind_host="127.0.0.1") as transport:
+        started = time.monotonic()
+        assert list(transport.collect(0.6)) == []
+        assert time.monotonic() - started >= 0.55
+        assert not transport.stopping

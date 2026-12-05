@@ -19,6 +19,9 @@
 #   docker run --cap-drop ALL --read-only \
 #     --tmpfs /run:exec --tmpfs /tmp:noexec --tmpfs /data:noexec <image>
 #
+# tests/confined-start.sh does a short version of this, and CI runs it on
+# every image it builds.
+#
 # The signal and ptrace rules carry no peer: the Supervisor renames only the
 # `profile` line, so a peer naming this profile would not match the loaded
 # name. Containers have their own PID namespace, so these processes cannot

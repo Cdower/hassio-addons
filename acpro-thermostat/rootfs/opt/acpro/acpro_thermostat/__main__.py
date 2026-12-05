@@ -21,6 +21,7 @@ from .config import (
     configure_logging,
     host_interfaces,
     known_hosts,
+    known_macs,
     load_options,
     resolve_mqtt,
     save_device_cache,
@@ -35,10 +36,15 @@ _LOGGER = logging.getLogger("acpro_thermostat")
 #: How long to wait before retrying after the control could not be found.
 RETRY_SECONDS = 30
 
-#: How often the host's networks are searched while the control stays missing.
-#: A search probes every address, so it is spaced out; an address the control
-#: is already known at is cheap to ask and is retried every RETRY_SECONDS.
+#: How long after a search of the host's networks the next one may start
+#: while the control stays missing. A search probes every address, and each
+#: address nothing lives at costs the host ARP requests the whole network
+#: hears, so searches are spaced out, and further apart each time one finds
+#: nothing: a panel that is switched off for a week should not have the
+#: network asked about it every few minutes. An address the control is already
+#: known at is cheap to ask and is retried every RETRY_SECONDS.
 SWEEP_INTERVAL_SECONDS = 300
+SWEEP_INTERVAL_MAX_SECONDS = 1800
 
 #: Consecutive failed polls before the entities are marked unavailable.  One
 #: dropped datagram is normal on Wi-Fi and should not flap the dashboard.
@@ -68,15 +74,28 @@ class Locator:
         self._interfaces = interfaces
         self._seen: list[str] = []
         self._next_sweep: float | None = None
+        self._sweep_interval: float = SWEEP_INTERVAL_SECONDS
+        #: Whether the last pass through :meth:`rounds` got as far as
+        #: searching the host's networks.
+        self.searched = False
 
     def seen(self, host: str) -> None:
         """Note that a control answered at ``host``, whatever came of it after."""
         if host in self._seen:
             self._seen.remove(host)
         self._seen.insert(0, host)
-        # Searches are spaced out only while they keep finding nothing. Should
-        # this control go quiet later, at a new address say, look straight away.
+
+    def connected(self) -> None:
+        """Note that a session with the control is up.
+
+        Searches are spaced out only while they keep leading nowhere. Should
+        this control go quiet later, at a new address say, look straight away.
+        An answer alone does not count: a control that answers and then
+        refuses the session would otherwise have the network searched on
+        every attempt.
+        """
         self._next_sweep = None
+        self._sweep_interval = SWEEP_INTERVAL_SECONDS
 
     def _remembered(self) -> list[str]:
         """Addresses a control has answered at, most recent first."""
@@ -85,10 +104,11 @@ class Locator:
     def rounds(self) -> Iterator[list[str]]:
         """Yield lists of addresses to probe, one after another.
 
-        The caller stops asking for more once a control answers, so a search
+        The caller stops asking for more once the control answers, so a search
         of the network is only started when the remembered addresses stay
         silent.
         """
+        self.searched = False
         if self._options.device_host:
             _LOGGER.info("Looking for the control at %s", self._options.device_host)
             yield [self._options.device_host]
@@ -105,29 +125,35 @@ class Locator:
 
         interfaces = self._interfaces()
         if not interfaces:
-            _LOGGER.warning(
+            # With an address to fall back on this is a nuisance; without one
+            # the add-on can do nothing until it is told where the control is.
+            _LOGGER.log(
+                logging.WARNING if remembered else logging.ERROR,
                 "The Supervisor did not say which networks Home Assistant is on, so "
-                "the control cannot be searched for. Set device_host if this persists."
+                "the control cannot be searched for. Set device_host to the panel's "
+                "address if this persists.",
             )
             return
-        swept = [
-            address
-            for address in device_module.sweep_addresses(interfaces)
-            if address not in remembered
-        ]
+        swept = device_module.sweep_addresses(interfaces)
         if not swept:
             return
 
-        self._next_sweep = now + SWEEP_INTERVAL_SECONDS
+        self._next_sweep = now + self._sweep_interval
+        self._sweep_interval = min(self._sweep_interval * 2, SWEEP_INTERVAL_MAX_SECONDS)
         _LOGGER.info(
             "Searching %s for the control (%s addresses)",
             ", ".join(dict.fromkeys(str(interface.network) for interface in interfaces)),
             len(swept),
         )
-        # Asked twice before giving up: a search is not repeated for minutes,
-        # and one datagram lost on Wi-Fi should not cost that long.
-        yield swept
-        yield swept
+        # The remembered addresses are asked again along with the rest: the
+        # one datagram they were just sent may simply have been lost. And the
+        # whole search is made twice before giving up, because it is not
+        # repeated for minutes and a datagram lost on Wi-Fi should not cost
+        # that long.
+        targets = list(dict.fromkeys([*remembered, *swept]))
+        self.searched = True
+        yield targets
+        yield targets
 
     def retry_delay(self) -> float:
         """Seconds until there is next something to probe."""
@@ -138,16 +164,42 @@ class Locator:
 
 def _find_device(options: Options, transport: Transport, locator: Locator) -> DeviceInfo:
     """Locate the control, honouring a configured host and encryption version."""
+    # Other makes of air conditioner speak this protocol and answer the same
+    # probe. With no device_host to say which device is meant, one this add-on
+    # has paired with is taken over one it has not, and an address that used
+    # to be the control's is not proof that what answers there now still is.
+    paired = set() if options.device_host else known_macs()
     found: list[DeviceInfo] = []
+    strangers: dict[str, DeviceInfo] = {}
     for targets in locator.rounds():
-        found = device_module.discover(
+        answered = device_module.discover(
             transport,
             targets=targets,
             port=options.device_port,
             duration=max(options.request_timeout * 2, 3.0),
         )
+        if transport.stopping:
+            raise DeviceError("Stopped before the control was found")
+        found = [info for info in answered if info.mac in paired] if paired else answered
         if found:
             break
+        strangers.update((info.mac, info) for info in answered)
+
+    if not found and strangers:
+        unpaired = sorted(strangers.values(), key=lambda info: info.mac)
+        if not locator.searched:
+            # The network has not been searched this time round, so the
+            # control may be at a new address while another device has taken
+            # its old one. Wait for the search rather than take this one.
+            raise DeviceError(
+                "Only {} answered, which is not a control this add-on has paired "
+                "with; the control may have a new address. Not using it until a "
+                "search of the network has looked for the control.".format(
+                    ", ".join(f"{info.mac} at {info.host}" for info in unpaired)
+                )
+            )
+        # A search found no paired control either: a new or replaced panel.
+        found = unpaired
     if not found:
         raise DeviceError(
             "No AC Pro control answered. Check that the panel is on Wi-Fi and on the "
@@ -210,6 +262,7 @@ def _connect_device(options: Options, transport: Transport, locator: Locator) ->
             _LOGGER.info(
                 "Reused the stored key for %s (%s properties)", info.mac, len(device.properties)
             )
+            locator.connected()
             return device
 
     device = device_module.bind(transport, info)
@@ -222,6 +275,7 @@ def _connect_device(options: Options, transport: Transport, locator: Locator) ->
         properties=device.properties,
         options=options,
     )
+    locator.connected()
     return device
 
 
@@ -238,7 +292,7 @@ def _run(options: Options, stop: threading.Event) -> None:
             _wait_before_retry(stop)
             continue
 
-        transport = Transport(timeout=options.request_timeout)
+        transport = Transport(timeout=options.request_timeout, stop=stop)
         bridge: Bridge | None = None
         try:
             device = _connect_device(options, transport, locator)
@@ -253,7 +307,8 @@ def _run(options: Options, stop: threading.Event) -> None:
             bridge.start()
             _serve(bridge, options, stop)
         except (DeviceError, ProtocolError) as err:
-            _LOGGER.error("%s", err)
+            if not stop.is_set():
+                _LOGGER.error("%s", err)
         except OSError as err:
             _LOGGER.error("Network error talking to the control or broker: %s", err)
         finally:

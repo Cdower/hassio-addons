@@ -97,8 +97,18 @@ VLAN from Home Assistant, or when Home Assistant's network is larger than the
 With it empty, the add-on first asks the address it last found the panel at.
 If that stays silent, or on a first start, it sends the discovery request to
 every address on the networks the Home Assistant host is connected to, twice,
-and uses whichever panel answers. A search that finds nothing is repeated
-every five minutes.
+and uses the panel that answers. A search that finds nothing is repeated
+after five minutes, then after ten, then twenty, and from then on every half
+hour, so a panel that is switched off does not have the network asked about it
+all day; the address the panel was last at is still asked every thirty
+seconds. Restarting the add-on searches straight away.
+
+Other makes of air conditioner speak the panel's protocol and answer the same
+request. Once the add-on has paired with a panel it keeps to that one: another
+device that answers is only used if a search finds no panel the add-on has
+paired with, and one that has taken over the panel's old address is not
+mistaken for it. If the add-on picks the wrong device the first time, set
+`device_host` to the panel's address.
 
 #### Option: `device_port`
 
@@ -250,7 +260,10 @@ thermostat itself. Nothing the add-on does can change that.
 - Some access points block client-to-client traffic ("AP isolation" or
   "client isolation"). Turn it off for the thermostat's SSID.
 - If the log says the Supervisor did not say which networks Home Assistant is
-  on, set `device_host`; the add-on then has no need to ask.
+  on, set `device_host`; the add-on then has no need to ask. The Supervisor
+  only reports Ethernet, Wi-Fi and VLAN connections it manages itself, so this
+  is what happens when the host reaches the LAN through a bridge or a bond, as
+  some Home Assistant Supervised installs do.
 
 ### "No MQTT broker configured"
 

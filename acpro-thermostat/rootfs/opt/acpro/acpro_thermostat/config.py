@@ -201,6 +201,8 @@ def _supervisor_get(url: str, what: str) -> dict[str, Any] | None:
         body = _read_over_socket(socket_path, url) if socket_path else _read_over_tcp(url, token)
         payload = json.loads(body.decode("utf-8"))
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as err:
+        # HTTPException is what a reply cut short raises, by a Supervisor that
+        # restarts while answering for one; urllib does not wrap it.
         if socket_path:
             _LOGGER.warning(
                 "Could not read %s from the Supervisor over %s: %s", what, socket_path, err
@@ -292,7 +294,9 @@ def load_device_cache(path: str | None = None) -> dict[str, Any]:
             cached = json.load(handle)
     except FileNotFoundError:
         return {}
-    except (OSError, json.JSONDecodeError) as err:
+    except (OSError, ValueError) as err:
+        # ValueError covers both JSON that does not parse and bytes that are
+        # not UTF-8.
         _LOGGER.warning("Ignoring unreadable device cache at %s: %s", path, err)
         return {}
     return cached if isinstance(cached, dict) else {}
@@ -336,9 +340,25 @@ def known_hosts(path: str | None = None) -> list[str]:
     hosts: list[str] = []
     for entry in load_device_cache(path).values():
         host = entry.get("host") if isinstance(entry, dict) else None
-        if isinstance(host, str) and host and host not in hosts:
-            hosts.append(host)
+        if not isinstance(host, str) or host in hosts:
+            continue
+        try:
+            ipaddress.IPv4Address(host)
+        except ValueError:
+            # Only ever written from the address a reply came from, so anything
+            # else is a damaged or hand-edited cache.
+            continue
+        hosts.append(host)
     return hosts
+
+
+def known_macs(path: str | None = None) -> set[str]:
+    """Return the MACs of the controls earlier runs paired with."""
+    return {
+        mac
+        for mac, entry in load_device_cache(path).items()
+        if isinstance(entry, dict) and entry.get("key")
+    }
 
 
 def probe_signature(options: Options) -> list[list[str]]:

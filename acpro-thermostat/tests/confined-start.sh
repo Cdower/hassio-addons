@@ -14,30 +14,53 @@ set -euo pipefail
 
 image=${1:?usage: confined-start.sh <image>}
 name="acpro-confined-start-$$"
+scratch=$(mktemp -d)
 
 cleanup() {
     docker rm --force "${name}" >/dev/null 2>&1 || true
+    rm -rf "${scratch}"
 }
 trap cleanup EXIT
+
+log() {
+    docker logs "${name}" 2>&1 || true
+}
 
 fail() {
     echo "confined-start: $*" >&2
     echo "--- container log ---" >&2
-    docker logs "${name}" >&2 2>&1 || true
+    log >&2
     exit 1
 }
+
+# Options that take the add-on past its configuration and into the code that
+# talks to the network, with nothing on the other end: a broker it is never
+# asked to connect to, and a control address nothing answers at.
+cat > "${scratch}/options.json" <<'JSON'
+{"mqtt_host": "127.0.0.1", "device_host": "127.0.0.1", "request_timeout": 0.5}
+JSON
+# Docker keeps these three writable even in a read-only container, and the
+# profile does not, so they are put out of reach the same way.
+echo "127.0.0.1 localhost" > "${scratch}/hosts"
+echo "confined" > "${scratch}/hostname"
+: > "${scratch}/resolv.conf"
+chmod a+r "${scratch}"/*
 
 docker run --detach --name "${name}" \
     --cap-drop ALL --read-only \
     --tmpfs /run:exec --tmpfs /tmp:noexec --tmpfs /data:noexec \
+    --volume "${scratch}/options.json:/data/options.json:ro" \
+    --volume "${scratch}/hosts:/etc/hosts:ro" \
+    --volume "${scratch}/hostname:/etc/hostname:ro" \
+    --volume "${scratch}/resolv.conf:/etc/resolv.conf:ro" \
     "${image}" >/dev/null
 
-# With no Supervisor to hand out a broker, a healthy start gets as far as the
-# bridge saying so and settling down to try again. By then s6-overlay has
-# brought the service up, bashio has run, and Python has imported everything
-# the add-on uses.
+# A healthy start gets as far as asking the control address, hearing nothing
+# and settling down to try again. By then s6-overlay has brought the service
+# up, bashio has run, and Python has imported everything the add-on uses,
+# read its options, opened its socket and sent from it.
 deadline=$((SECONDS + 60))
-until docker logs "${name}" 2>&1 | grep --quiet 'Retrying in 30 seconds'; do
+until grep --quiet 'Retrying in 30 seconds' <<<"$(log)"; do
     if [[ "$(docker inspect --format '{{.State.Running}}' "${name}")" != "true" ]]; then
         fail "the container stopped before the bridge was up"
     fi
@@ -47,9 +70,12 @@ until docker logs "${name}" 2>&1 | grep --quiet 'Retrying in 30 seconds'; do
     sleep 1
 done
 
-if docker logs "${name}" 2>&1 \
-    | grep --ignore-case --extended-regexp \
-        'read-only file system|permission denied|operation not permitted|traceback'; then
+if ! grep --quiet 'No AC Pro control answered' <<<"$(log)"; then
+    fail "the bridge did not get as far as looking for the control"
+fi
+
+if grep --ignore-case --extended-regexp \
+    'read-only file system|permission denied|operation not permitted|traceback' <<<"$(log)"; then
     fail "the start-up log shows something the restrictions got in the way of"
 fi
 
