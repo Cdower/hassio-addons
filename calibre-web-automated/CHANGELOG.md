@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.1.76.0] - 2026-12-05
+
 ### Changed
 
 - Updated the base image from Calibre-Web NextGen v4.1.70 to [v4.1.76](https://github.com/new-usemame/calibre-web-nextgen/blob/v4.1.76/CHANGELOG.md).
