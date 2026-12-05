@@ -3,19 +3,27 @@ name: Bump
 
 # Prepares a release for one add-on: sets the new version in its config.yaml,
 # promotes its changelog's Unreleased section, and opens a PR. Merge that PR,
-# then run the Release workflow. See RELEASING.md.
+# then run the Release workflow. The new version is worked out from the add-on
+# unless one is given. See RELEASING.md.
 
 # yamllint disable-line rule:truthy
 on:
   workflow_dispatch:
     inputs:
+      # Keep these options in step with the add-on slugs; CI fails when an
+      # add-on is missing from the list or a listed one no longer exists.
       addon:
-        description: Add-on slug to bump (e.g. calibre-web-automated)
+        description: Add-on to bump
         required: true
-        type: string
+        type: choice
+        options:
+          - acpro-thermostat
+          - calibre-web-automated
+      # A dispatch form cannot show a value read from the repository, so the
+      # next version is worked out in the job when this is left empty.
       version:
-        description: New version, e.g. 4.0.6.11 (no leading "v")
-        required: true
+        description: New version, without a leading "v" (leave empty for the next one)
+        required: false
         type: string
       dry_run:
         description: Show the diff without pushing a branch or opening a PR
@@ -78,13 +86,32 @@ jobs:
             echo "slug=${slugs[index]}"
             echo "current=$(yq --no-colors --exit-status eval '.version' "${dirs[index]}/config.yaml")"
           } >> "$GITHUB_OUTPUT"
-      - name: Validate the new version
+      - name: Resolve the new version
+        id: version
         env:
           ADDON: ${{ steps.resolve.outputs.addon }}
+          SLUG: ${{ steps.resolve.outputs.slug }}
           CURRENT: ${{ steps.resolve.outputs.current }}
-          VERSION: ${{ inputs.version }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          VERSION="${INPUT_VERSION}"
+          if [[ -z "${VERSION}" ]]; then
+            # First, so that a current version with no successor (`dev`, a
+            # pre-release) is reported as that, not as an unreleased one.
+            VERSION=$(python3 -I .github/scripts/next-version.py)
+            # The next version counts on from the last release. If the current
+            # one was never released (a bump merged, Release not yet run),
+            # counting on would skip it without anyone having asked for that.
+            if ! git rev-parse --verify --quiet "refs/tags/${SLUG}-v${CURRENT}" > /dev/null; then
+              echo "::error::${ADDON} ${CURRENT} has not been released yet" \
+                   "(no ${SLUG}-v${CURRENT} tag). Run Release to ship it, or run" \
+                   "Bump again and fill in the version to move past it."
+              exit 1
+            fi
+            echo "::notice::No version given: ${ADDON} goes from ${CURRENT} to ${VERSION}"
+          fi
+
           if [[ ! "${VERSION}" =~ ^[0-9]+(\.[0-9]+)*([-.][0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
             echo "::error::'${VERSION}' is not a usable version number." \
                  "Give a bare version such as 4.0.6.11, with no leading 'v'."
@@ -100,12 +127,13 @@ jobs:
                  "Releases only move forward."
             exit 1
           fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
       - name: Check the release tag and branch are free
         id: names
         env:
           SLUG: ${{ steps.resolve.outputs.slug }}
           ADDON: ${{ steps.resolve.outputs.addon }}
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           tag="${SLUG}-v${VERSION}"
@@ -129,7 +157,7 @@ jobs:
         id: apply
         env:
           ADDON: ${{ steps.resolve.outputs.addon }}
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
           # The last release's tag: the bump lists the Python packages that
           # changed since then in the release notes.
           PREVIOUS_TAG: ${{ steps.resolve.outputs.slug }}-v${{ steps.resolve.outputs.current }}
@@ -149,7 +177,7 @@ jobs:
           ADDON: ${{ steps.resolve.outputs.addon }}
           SLUG: ${{ steps.resolve.outputs.slug }}
           CURRENT: ${{ steps.resolve.outputs.current }}
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
           BRANCH: ${{ steps.names.outputs.branch }}
           TAG: ${{ steps.names.outputs.tag }}
           WARNING: ${{ steps.apply.outputs.warning }}

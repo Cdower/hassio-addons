@@ -60,26 +60,37 @@ jobs:
             done | jq --slurp --compact-output '.'
           )
           echo "builds=${builds}" >> "$GITHUB_OUTPUT"
-      - name: Check the Release workflow offers every add-on
+      - name: Check the add-on dropdowns offer every add-on
+        # The workflows that ask which add-on to act on: a dispatch form's
+        # options cannot be read from the repository, so each lists the slugs.
         env:
-          WORKFLOW: .github/workflows/release.yaml
+          WORKFLOWS: >-
+            .github/workflows/bump.yaml
+            .github/workflows/deploy.yaml
+            .github/workflows/release.yaml
         run: |
           slugs=$(
             find . -mindepth 2 -maxdepth 2 -name config.yaml -print0 \
               | xargs -0 yq --no-colors --output-format json eval '.slug' \
               | jq --slurp --compact-output 'sort'
           )
-          options=$(
-            yq --no-colors --output-format json \
-              eval '.on.workflow_dispatch.inputs.addon.options' "${WORKFLOW}" \
-              | jq --compact-output 'sort'
-          )
-          if [[ "${slugs}" != "${options}" ]]; then
-            echo "::error file=${WORKFLOW}::The addon dropdown lists ${options}," \
-                 "but the add-on slugs are ${slugs}. Update its options."
+          failed=false
+          for workflow in ${WORKFLOWS}; do
+            options=$(
+              yq --no-colors --output-format json \
+                eval '.on.workflow_dispatch.inputs.addon.options' "${workflow}" \
+                | jq --compact-output 'sort'
+            )
+            if [[ "${slugs}" != "${options}" ]]; then
+              echo "::error file=${workflow}::The addon dropdown lists ${options}," \
+                   "but the add-on slugs are ${slugs}. Update its options."
+              failed=true
+            fi
+          done
+          if [[ "${failed}" == "true" ]]; then
             exit 1
           fi
-          echo "Release dropdown matches the add-on slugs: ${slugs}"
+          echo "The add-on dropdowns match the add-on slugs: ${slugs}"
 
   lint-app:
     name: Lint App (${{ matrix.addon }})
