@@ -159,8 +159,10 @@ included:
   workflow compares the add-on's `uv.lock` with the one at the previous
   release tag and adds one line listing every shipped Python package whose
   version changed. Test-only packages are left out.
-- If an update changes behaviour, write a proper entry on its PR. Bump leaves
-  out any package the Unreleased section already names.
+- If an update changes behaviour, write a proper entry on its PR, naming the
+  package and its new version. Bump leaves out a package when an Unreleased
+  entry names it together with a version number. A sentence that only
+  happens to use the package's name does not count.
 - Build-time tools (uv, GitHub Actions, the prek hooks) never reach the image
   and get no entry.
 
