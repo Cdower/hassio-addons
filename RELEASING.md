@@ -28,11 +28,12 @@ semver.
 
 ## Cutting a release
 
-1. Run the **Bump** workflow (Actions → Bump → Run workflow) with the add-on
-   slug and the new version. It opens a PR that sets `version:` in
-   `<addon>/config.yaml` and promotes that add-on's changelog: the
-   `## [Unreleased]` heading becomes `## [<version>] - <YYYY-MM-DD>`, with a
-   fresh `## [Unreleased]` above it.
+1. Run the **Bump** workflow (Actions → Bump → Run workflow) and pick the
+   add-on from the dropdown. Leave the version empty to get the next one (see
+   [Version numbers](#version-numbers) below), or type one to choose it
+   yourself. It opens a PR that sets `version:` in `<addon>/config.yaml` and
+   promotes that add-on's changelog: the `## [Unreleased]` heading becomes
+   `## [<version>] - <YYYY-MM-DD>`, with a fresh `## [Unreleased]` above it.
 2. Review and merge that PR. Check the release notes while you are there —
    the promoted section is published verbatim. If the add-on had nothing
    under `## [Unreleased]`, the PR says so and leaves a placeholder to
@@ -55,6 +56,28 @@ anything.
 Creating the release by hand instead of running the workflow also works: the
 `Deploy` workflow reacts to any published release, and takes the add-on and
 version from the tag. Just make sure the tag follows the convention above.
+
+## Version numbers
+
+Bump works out the new version when its version box is left empty:
+
+- An add-on that follows its base image — the image's tag is a release
+  version (`v4.1.76`) and the add-on's version is that plus one more number
+  (`4.1.76.0`) — moves to the base image's version when that has changed
+  since the last release, restarting the last number at 0 (`4.1.70.2` becomes
+  `4.1.76.0`). With the same base image, the last number goes up by one
+  (`4.1.76.0` becomes `4.1.76.1`). Today that is Calibre-Web Automated.
+- Any other add-on has its last number raised by one (`1.0.1` becomes
+  `1.0.2`). Today that is AC Pro Thermostat.
+
+Type the version instead for anything else, such as a new minor or major
+version of AC Pro Thermostat. The run's **dry_run** option shows the version
+it would use without opening a PR.
+
+The form itself cannot show the version it will use: GitHub fixes a
+workflow's form fields when the workflow file is written, so they cannot be
+filled in from `config.yaml`. The run reports it in a notice, and it is in the
+PR's title.
 
 ## Build provenance
 
@@ -188,7 +211,8 @@ the two tags:
   `/update-base-image` on that branch.
 
 The workflow leaves `version:` alone. After merging, release it as usual:
-Bump to `<upstream version>.0` (for example `4.1.58.0`), then Release.
+Bump, which works out `<upstream version>.0` (for example `4.1.58.0`) when its
+version is left empty, then Release.
 
 ## CI on bump PRs
 
@@ -212,6 +236,9 @@ The release tooling refuses to:
 - release an add-on whose `config.yaml` still says `version: "dev"`, the
   local-build placeholder;
 - bump to a version that sorts at or before the current one;
+- work out the next version of an add-on whose current version has not been
+  released, which would skip that version — release it first, or type the
+  version;
 - bump to an already-released version, or start a bump whose branch is still
   open;
 - reuse a tag that already exists — bump the version instead;
