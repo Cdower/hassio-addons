@@ -122,7 +122,7 @@ request:
 | AC Pro Thermostat's Home Assistant base image | **Pins** workflow |
 | Calibre-Web NextGen base image | **Base image** workflow |
 | Bundled Tailscale client | **Tailscale** workflow |
-| `cryptography` and `werkzeug` in calibre-web-automated's `test` group | By hand with the base image; CI's build job fails when they disagree with the image |
+| `cryptography` and `werkzeug` in calibre-web-automated's `test` group | By hand with the base image: CI's build job fails when one is behind the image. Dependabot's security updates also move them, past the image if need be, and CI then warns |
 
 Dependabot and the prek hooks wait a week after a release before proposing
 it. `.github/dependabot.yml` has the details.
