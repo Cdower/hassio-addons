@@ -215,10 +215,27 @@ jobs:
             aarch64) echo "platform=linux/arm64/v8" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::Unsupported architecture ${ARCHITECTURE}"; exit 1 ;;
           esac
+      # An add-on with an AppArmor profile of its own can ship a script that
+      # starts its image under the same restrictions (see
+      # acpro-thermostat/tests/confined-start.sh). CI cannot load the profile
+      # itself, so this is what catches a change that the profile would break.
+      - name: Look for a confined start-up check
+        id: confined
+        env:
+          ADDON: ${{ matrix.addon }}
+        run: |
+          script="./${ADDON}/tests/confined-start.sh"
+          if [[ -x "${script}" ]]; then
+            echo "script=${script}" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build (smoke test, no push)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           push: false
+          # Only an image the check below is about to start is loaded into
+          # the runner's Docker; the others are built and discarded.
+          load: ${{ steps.confined.outputs.script != '' }}
+          tags: ci/${{ matrix.addon }}:${{ matrix.architecture }}
           context: ${{ steps.info.outputs.target }}
           file: ${{ steps.info.outputs.target }}/Dockerfile
           platforms: ${{ steps.flags.outputs.platform }}
@@ -233,6 +250,13 @@ jobs:
             BUILD_REF=${{ github.sha }}
             BUILD_REPOSITORY=${{ github.repository }}
             BUILD_VERSION=ci
+      - name: Start the image under its AppArmor profile's restrictions
+        if: steps.confined.outputs.script != ''
+        env:
+          SCRIPT: ${{ steps.confined.outputs.script }}
+          IMAGE: ci/${{ matrix.addon }}:${{ matrix.architecture }}
+        run: |
+          "${SCRIPT}" "${IMAGE}"
 
   # The single check branch protection requires. Everything above reaches main
   # through this job, so the gated set is maintained here in code rather than as

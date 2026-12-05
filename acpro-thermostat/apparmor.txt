@@ -1,0 +1,76 @@
+#include <tunables/global>
+
+# AppArmor profile for the AC Pro Thermostat add-on.
+#
+# The Supervisor loads this file because it sits next to config.yaml, and
+# renames the profile to the add-on's slug. Without it the add-on runs under
+# Docker's default container profile (docker-default), which this one is
+# modelled on and then narrowed to what the add-on does: run s6-overlay,
+# bashio and one Python process that talks UDP to the control and TCP to the
+# MQTT broker and the Supervisor, and keeps a small cache in /data.
+#
+# Each narrowing below was checked against the running add-on rather than
+# assumed. To repeat the check after a change to the base image or to what
+# the add-on does, run the image the way this profile confines it and see it
+# find the control, publish to MQTT and stop cleanly:
+#
+#   docker run --cap-drop ALL --read-only \
+#     --tmpfs /run:exec --tmpfs /tmp:noexec --tmpfs /data:noexec <image>
+#
+# The signal and ptrace rules carry no peer: the Supervisor renames only the
+# `profile` line, so a peer naming this profile would not match the loaded
+# name. Containers have their own PID namespace, so these processes cannot
+# address anything outside it anyway.
+profile acpro-thermostat flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  # No `capability` rule, so every capability Docker hands a container's root
+  # user (CHOWN, DAC_OVERRIDE, NET_RAW, SETUID, ...) is refused. Nothing here
+  # needs one: everything runs as root on files root owns, and the sockets are
+  # ordinary UDP and TCP ones on unprivileged ports.
+  #
+  # No `mount` or `umount` rule either, so both are refused.
+
+  network,
+  signal (send, receive),
+  ptrace (read, readby),
+
+  file,
+
+  # What the image ships stays as shipped. The add-on's own state goes to
+  # /data, s6-overlay and bashio keep theirs in /run and /tmp, and nothing
+  # else is written while the add-on runs.
+  deny /init wl,
+  deny /bin/** wl,
+  deny /sbin/** wl,
+  deny /lib/** wl,
+  deny /usr/** wl,
+  deny /opt/** wl,
+  deny /etc/** wl,
+  deny /package/** wl,
+  deny /command/** wl,
+
+  # Of the places that can be written, only /run has to hold programs
+  # (s6-overlay builds its service scripts there). Nothing written to the
+  # other two can be run or mapped as code.
+  deny /data/** mx,
+  deny /tmp/** mx,
+
+  # From docker-default.
+  deny @{PROC}/* w,   # deny write for all files directly in /proc (not in a subdir)
+  # deny write to files not in /proc/<number>/** or /proc/sys/**
+  deny @{PROC}/{[^1-9],[^1-9][^0-9],[^1-9s][^0-9y][^0-9s],[^1-9][^0-9][^0-9][^0-9/]*}/** w,
+  deny @{PROC}/sys/[^k]** w,  # deny /proc/sys except /proc/sys/k* (effectively /proc/sys/kernel)
+  deny @{PROC}/sys/kernel/{?,??,[^s][^h][^m]**} w,  # deny everything except shm* in /proc/sys/kernel/
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/devices/virtual/powercap/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+}
