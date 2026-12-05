@@ -4,8 +4,7 @@
 
 ### Changed
 
-- Updated the Home Assistant base image from 2026.08.0 to 2026.11.0 (Python
-  3.13 on Alpine 3.24, as before).
+- Updated the Home Assistant base image from 3.13-alpine3.24-2026.08.0 to 3.13-alpine3.24-2026.11.0.
 
 ## [1.0.1] - 2026-11-24
 
