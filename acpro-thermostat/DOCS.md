@@ -48,8 +48,10 @@ the panel's model number so support can be added.
    Assistant's MQTT integration. This add-on picks the broker credentials up
    from the Supervisor automatically.
 
-The add-on runs on the host network, because discovery is a UDP broadcast and
-the add-on bridge network would not carry it to your LAN.
+The add-on needs no access to the host's network and opens no ports. It finds
+the panel by asking each address on Home Assistant's network in turn, which
+takes a few seconds the first time; see [Security](#security) for what it can
+and cannot reach.
 
 ## Installation
 
@@ -60,7 +62,7 @@ the add-on bridge network would not carry it to your LAN.
 
    ```text
    Starting the AC Pro thermostat bridge
-   Looking for the control via 255.255.255.255
+   Searching 192.168.1.0/24 for the control (253 addresses)
    Using control 502cc6aabbcc at 192.168.1.50 (model 'WK-010WD1', ...)
    Bound to control 502cc6aabbcc at 192.168.1.50
    Control 502cc6aabbcc supports 8 of 20 known properties: Pow, Mod, SetTem, ...
@@ -76,7 +78,6 @@ Every option is optional; the defaults suit a single panel on a flat network.
 ```yaml
 device_host: ""
 device_name: ""
-broadcast_address: 255.255.255.255
 scan_interval: 30
 encryption_version: 0
 extra_properties: []
@@ -88,21 +89,21 @@ log_level: info
 
 #### Option: `device_host`
 
-The panel's IP address. Leave empty to discover it by broadcast. Set it when
-you have more than one panel, or when Home Assistant is on a different subnet
-or VLAN from the thermostat and broadcasts are not forwarded.
+The panel's IP address. Leave empty to have the add-on find it. Set it when
+you have more than one panel, when the thermostat is on a different subnet or
+VLAN from Home Assistant, or when Home Assistant's network is larger than the
+510 addresses the search covers (anything bigger than a /23).
+
+With it empty, the add-on first asks the address it last found the panel at.
+If that stays silent, or on a first start, it sends the discovery request to
+every address on the networks the Home Assistant host is connected to, twice,
+and uses whichever panel answers. A search that finds nothing is repeated
+every five minutes.
 
 #### Option: `device_port`
 
 The UDP port the panel listens on. Defaults to `7000`; there is no reason to
 change it.
-
-#### Option: `broadcast_address`
-
-The broadcast address discovery is sent to. Defaults to `255.255.255.255`.
-Some networks drop the global broadcast but pass a subnet-directed one, in
-which case set it to your subnet's broadcast address, such as
-`192.168.1.255`. Ignored when `device_host` is set.
 
 #### Option: `device_name`
 
@@ -202,25 +203,54 @@ whether the system is running.
 
 On its first run the add-on discovers the panel, pairs with it, and asks it
 about each function it might have. Panels that ignore a request naming a
-column they do not have make that last step slow, so the pairing key and the
-list of supported functions are cached in the add-on's own storage. Later
-restarts reuse both and come up immediately.
+column they do not have make that last step slow, so the panel's address, the
+pairing key and the list of supported functions are cached in the add-on's
+own storage. Later restarts ask the panel directly at that address, reuse the
+rest, and come up immediately.
 
 The cache is discarded automatically when it stops working — the panel was
 re-paired, or was reset — and whenever `extra_properties` or
 `ignored_properties` changes, so editing those re-probes rather than quietly
-keeping the previous answer.
+keeping the previous answer. A panel that turns up at a new address is found
+by searching again, and the cache is updated.
+
+## Security
+
+The add-on is confined as tightly as Home Assistant allows, and scores 8 out
+of 8 on the security rating shown on its page (6 on a Supervisor older than
+September 2026, which rated add-ons without a web interface lower).
+
+- **No host network, no ports.** The add-on runs on Home Assistant's internal
+  add-on network. It only ever opens connections of its own — to the panel, to
+  the MQTT broker and to the Supervisor — so nothing on your LAN can connect
+  to it, and it cannot see or reach services that listen only on the host.
+- **AppArmor profile.** The add-on ships its own profile (`apparmor.txt`). It
+  cannot use any of the Linux capabilities a container normally gets, cannot
+  mount anything, cannot change the files its image ships, and cannot run
+  anything from the places it is able to write to apart from `/run`, which
+  its service manager needs.
+- **Supervisor API.** It asks the Supervisor for two things: the MQTT service
+  details, and which networks the host is on so it knows where to look for
+  the panel. It has the default API role and nothing more.
+
+The panel's own protocol is weak — the pairing key is handed out under a key
+shared by every device of this family, and older firmware uses AES-ECB — so
+treat the Wi-Fi network the panel is on as the security boundary for the
+thermostat itself. Nothing the add-on does can change that.
 
 ## Troubleshooting
 
 ### "No AC Pro control answered"
 
 - Confirm the panel is on Wi-Fi: it should be reachable by ping.
-- Home Assistant and the panel must be on the same network segment for the
-  broadcast to arrive. If they are not, set `device_host`.
+- The search covers the networks the Home Assistant host itself is on, which
+  the log names in its `Searching ...` line. If the panel is on another
+  subnet or VLAN, or that line warns the network is too large to search in
+  full, set `device_host`.
 - Some access points block client-to-client traffic ("AP isolation" or
   "client isolation"). Turn it off for the thermostat's SSID.
-- Try `broadcast_address` set to your subnet's broadcast address.
+- If the log says the Supervisor did not say which networks Home Assistant is
+  on, set `device_host`; the add-on then has no need to ask.
 
 ### "No MQTT broker configured"
 

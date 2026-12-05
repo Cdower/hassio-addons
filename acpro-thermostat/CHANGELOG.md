@@ -2,10 +2,42 @@
 
 ## [Unreleased]
 
+### Security
+
+- The add-on no longer runs on the host's network. It now lives on Home
+  Assistant's internal add-on network and opens no ports, so nothing on the
+  LAN can connect to it and it cannot reach services that listen only on the
+  host. Together with the AppArmor profile below this takes its security
+  rating from 4 to 8, the highest there is.
+- The add-on now ships its own AppArmor profile. It cannot use any of the
+  Linux capabilities a container normally gets, cannot mount anything, cannot
+  change the files its image ships, and cannot run anything from `/data` or
+  `/tmp`.
+
 ### Changed
 
+- The panel is no longer found by broadcast, which does not leave the add-on
+  network. With `device_host` empty the add-on asks the address it last found
+  the panel at and, if that stays silent or on a first start, every address on
+  the networks the Home Assistant host is connected to. Nothing needs setting
+  for a panel on the same network as Home Assistant. Set `device_host` if the
+  panel is on another subnet or VLAN, or if that network is larger than 510
+  addresses (a /23); the log says so when it is.
+- The panel's address is now kept in the add-on's cache next to its pairing
+  key, so a restart asks the panel directly instead of searching for it. A
+  cache from an earlier version is still used and gains the address on the
+  first start.
+- The service is now registered under s6-overlay's `user-bundles.d`, which
+  ends the deprecation warning at start-up and stops s6-overlay writing to
+  `/etc` on every start.
 - Updated the Home Assistant base image from 2026.08.0 to 2026.11.0 (Python
   3.13 on Alpine 3.24, as before).
+
+### Removed
+
+- The `broadcast_address` option, which has nothing left to do. A value still
+  stored from an earlier version is ignored; the Supervisor notes in its log
+  that the option no longer exists.
 
 ## [1.0.1] - 2026-11-24
 
