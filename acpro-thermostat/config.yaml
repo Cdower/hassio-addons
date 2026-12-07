@@ -9,10 +9,14 @@ arch:
   - amd64
   - aarch64
 init: false
-# The control is found by UDP broadcast and replies to the source port, so the
-# add-on has to sit on the LAN rather than behind the add-on bridge network.
-host_network: true
-# Needed to read the MQTT broker credentials the Supervisor hands out.
+# No `host_network` and no `ports`: the add-on only ever opens connections of
+# its own, to the control and to the MQTT broker, so it lives on the add-on
+# network and nothing on the LAN can reach it. A broadcast does not leave that
+# network, which is why discovery asks the host's addresses one by one instead
+# (acpro_thermostat/__main__.py, Locator).
+#
+# Needed to ask the Supervisor which networks the host is on (/network/info),
+# so discovery knows which addresses to ask. The default role is enough.
 hassio_api: true
 services:
   - mqtt:want
@@ -21,7 +25,6 @@ options:
   device_host: ""
   device_port: 7000
   device_name: ""
-  broadcast_address: 255.255.255.255
   scan_interval: 30
   request_timeout: 2
   encryption_version: 0
@@ -32,7 +35,6 @@ schema:
   device_host: str?
   device_port: port?
   device_name: str?
-  broadcast_address: str
   scan_interval: int(5,3600)
   request_timeout: float(0.5,15)?
   encryption_version: int(0,2)

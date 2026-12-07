@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import socket
+import threading
 import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -23,6 +25,21 @@ DEFAULT_RETRIES = 3
 #: Retries used while probing.  A control that does not support a column stays
 #: silent however often it is asked, so retrying only makes start-up slower.
 PROBE_RETRIES = 1
+
+#: The longest prefix-length a network is searched at, and so the most
+#: addresses one search probes: a /23 is 510 hosts.  Each probe to an address
+#: the host has not talked to yet costs it an ARP lookup, and Linux starts
+#: discarding neighbour entries past 512 and refuses new ones at 1024.
+SWEEP_PREFIX = 23
+SWEEP_LIMIT = 2 ** (32 - SWEEP_PREFIX) - 2
+
+#: Pause between probes when there are many of them, so a search is a second
+#: or two of light traffic rather than one burst.
+SWEEP_SEND_INTERVAL = 0.005
+
+#: The longest a wait for discovery replies goes without looking at whether
+#: the add-on has been asked to stop.
+STOP_CHECK_INTERVAL = 0.25
 
 
 class DeviceError(Exception):
@@ -51,12 +68,25 @@ class DeviceInfo:
 class Transport:
     """A UDP socket that speaks request/response with one or more controls."""
 
-    # Discovery broadcasts on every interface so the panel can be found on
-    # whichever network the add-on container is attached to.
-    def __init__(self, *, timeout: float = 2.0, bind_host: str = "0.0.0.0") -> None:  # nosec B104
+    # Bound to every interface of the add-on's own container, on a port the
+    # kernel picks: the control answers to whatever address and port a request
+    # came from. The container publishes no ports, so only replies to what
+    # this socket sent find their way back to it.
+    #
+    # ``stop`` is the event that says the add-on is shutting down. Discovery
+    # can take many seconds when it searches a network, longer than the
+    # Supervisor waits before it kills an add-on it has asked to stop, so the
+    # waits discovery makes end early once the event is set.
+    def __init__(
+        self,
+        *,
+        timeout: float = 2.0,
+        bind_host: str = "0.0.0.0",  # nosec B104
+        stop: threading.Event | None = None,
+    ) -> None:
         self._timeout = timeout
+        self._stop = stop if stop is not None else threading.Event()
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         self._socket.settimeout(timeout)
         self._socket.bind((bind_host, 0))
 
@@ -72,20 +102,33 @@ class Transport:
     def send(self, datagram: bytes, address: tuple[str, int]) -> None:
         self._socket.sendto(datagram, address)
 
+    @property
+    def stopping(self) -> bool:
+        """Whether the add-on has been asked to stop."""
+        return self._stop.is_set()
+
+    def pause(self, seconds: float) -> None:
+        """Wait between sends; replies that arrive meanwhile stay queued."""
+        self._stop.wait(seconds)
+
     def collect(self, duration: float) -> Iterable[tuple[bytes, tuple[str, int]]]:
-        """Yield every datagram that arrives within ``duration`` seconds."""
+        """Yield every datagram that arrives within ``duration`` seconds.
+
+        Ends early when the add-on is asked to stop.
+        """
         deadline = time.monotonic() + duration
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return
-            self._socket.settimeout(remaining)
-            try:
-                yield self._socket.recvfrom(4096)
-            except TimeoutError:
-                return
-            finally:
-                self._socket.settimeout(self._timeout)
+        try:
+            while not self.stopping:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return
+                self._socket.settimeout(min(remaining, STOP_CHECK_INTERVAL))
+                try:
+                    yield self._socket.recvfrom(4096)
+                except TimeoutError:
+                    continue
+        finally:
+            self._socket.settimeout(self._timeout)
 
     def request(
         self,
@@ -114,6 +157,47 @@ class Transport:
         raise DeviceError(f"No usable reply from {address[0]}:{address[1]}: {last_error}")
 
 
+def sweep_addresses(
+    interfaces: Sequence[ipaddress.IPv4Interface],
+    *,
+    limit: int = SWEEP_LIMIT,
+) -> list[str]:
+    """List the addresses to probe to find a control on the host's networks.
+
+    The add-on is not on the host's network, where a broadcast would reach
+    every control at once, so it asks each address on that network in turn.
+    A network larger than a /23 is searched only in the /23 around the host's
+    own address, and ``limit`` caps the total; a control beyond that has to be
+    named with ``device_host``.
+    """
+    own = {interface.ip for interface in interfaces}
+    addresses: dict[str, None] = {}
+
+    for interface in interfaces:
+        network = interface.network
+        if network.prefixlen < SWEEP_PREFIX:
+            network = ipaddress.IPv4Network((interface.ip, SWEEP_PREFIX), strict=False)
+            _LOGGER.warning(
+                "%s is too large to search in full; looking in %s only. Set "
+                "device_host if the control is elsewhere.",
+                interface.network,
+                network,
+            )
+        for address in network.hosts():
+            if address in own:
+                continue
+            if len(addresses) >= limit:
+                _LOGGER.warning(
+                    "Searching the first %s addresses only. Set device_host if the "
+                    "control is not among them.",
+                    limit,
+                )
+                return list(addresses)
+            addresses[str(address)] = None
+
+    return list(addresses)
+
+
 def discover(
     transport: Transport,
     *,
@@ -121,12 +205,28 @@ def discover(
     port: int = protocol.DEFAULT_PORT,
     duration: float = 3.0,
 ) -> list[DeviceInfo]:
-    """Probe ``targets`` (broadcast or unicast addresses) and return what answers."""
-    for target in targets:
+    """Probe each of ``targets`` and return the controls that answer.
+
+    Returns nothing if the add-on is asked to stop before the probes are out.
+    """
+    unsent: list[str] = []
+    for index, target in enumerate(targets):
+        if index:
+            transport.pause(SWEEP_SEND_INTERVAL)
+        if transport.stopping:
+            return []
         try:
             transport.send(protocol.SCAN_DATAGRAM, (target, port))
         except OSError as err:
-            _LOGGER.warning("Could not send discovery probe to %s: %s", target, err)
+            unsent.append(f"{target} ({err})")
+    if unsent:
+        # One line however many failed: a search can have hundreds of targets.
+        _LOGGER.warning(
+            "Could not send the discovery probe to %s of %s addresses, first %s",
+            len(unsent),
+            len(targets),
+            unsent[0],
+        )
 
     ciphers = {version: protocol.generic_cipher(version) for version in (1, 2)}
     found: dict[str, DeviceInfo] = {}

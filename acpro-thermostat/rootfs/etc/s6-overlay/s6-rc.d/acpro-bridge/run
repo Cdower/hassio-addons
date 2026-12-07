@@ -7,7 +7,7 @@ bashio::log.info "Starting the AC Pro thermostat bridge..."
 if bashio::config.has_value 'device_host'; then
     bashio::log.info "Control address pinned to $(bashio::config 'device_host')"
 else
-    bashio::log.info "No device_host set; discovering the control by broadcast"
+    bashio::log.info "No device_host set; the control will be searched for on the host's network"
 fi
 
 if ! bashio::services.available 'mqtt' && ! bashio::config.has_value 'mqtt_host'; then

@@ -231,6 +231,6 @@ def parse_envelope(raw: bytes) -> dict[str, Any]:
     return envelope
 
 
-#: Plaintext discovery probe.  Broadcast it and every control on the segment
-#: answers with an envelope encrypted under the shared key.
+#: Plaintext discovery probe.  A control that receives it answers with an
+#: envelope encrypted under the shared key.
 SCAN_DATAGRAM = json.dumps({"t": "scan"}, separators=(",", ":")).encode("utf-8")
