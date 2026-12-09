@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Updated the bundled Tailscale client from 1.104.7 to 1.106.4.
+- Updated the base image from Calibre-Web NextGen v4.1.76 to [v4.1.79](https://github.com/new-usemame/calibre-web-nextgen/blob/v4.1.79/CHANGELOG.md).
 
 ## [4.1.76.0] - 2026-12-05
 
