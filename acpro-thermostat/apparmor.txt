@@ -6,8 +6,10 @@
 # renames the profile to the add-on's slug. Without it the add-on runs under
 # Docker's default container profile (docker-default), which this one is
 # modelled on and then narrowed to what the add-on does: run s6-overlay,
-# bashio and one Python process that talks UDP to the control and TCP to the
-# MQTT broker and the Supervisor, and keeps a small cache in /data.
+# bashio and one Python process that talks UDP to the control, TCP to the
+# MQTT broker, and to the Supervisor over the unix socket it mounts at
+# /run/supervisor/api (TCP on a Supervisor that has none), and keeps a small
+# cache in /data.
 #
 # Each narrowing below was checked against the running add-on rather than
 # assumed. To repeat the check after a change to the base image or to what
@@ -34,6 +36,10 @@ profile acpro-thermostat flags=(attach_disconnected,mediate_deleted) {
   #
   # No `mount` or `umount` rule either, so both are refused.
 
+  # `network` lets a unix socket be created as well as UDP and TCP ones.
+  # Connecting to the Supervisor's is then a matter of reading and writing
+  # the socket file, which `file` below covers: AppArmor mediates a unix
+  # socket that has a path as the file it is.
   network,
   signal (send, receive),
   ptrace (read, readby),
