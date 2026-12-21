@@ -116,9 +116,9 @@ RUN \
 # to the tailnet. Tarball is fetched over HTTPS from the official publisher
 # and verified against per-arch sha256 pinned below; bump TAILSCALE_VERSION
 # and both hashes together when upgrading.
-ARG TAILSCALE_VERSION="1.106.4"
-ARG TAILSCALE_SHA256_AMD64="b2ed0c7b6109669d690ceef57e9112a0fc24f45c5cafacdc2ae999a91d1050f1"
-ARG TAILSCALE_SHA256_ARM64="60f9338104b1fef6cb1a9bfc2343ada46af245f31ec725851df267b8fa4d987d"
+ARG TAILSCALE_VERSION="1.106.6"
+ARG TAILSCALE_SHA256_AMD64="c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7"
+ARG TAILSCALE_SHA256_ARM64="76acc25127c51ea02241030e996e986144d8b9e1097140bba84bd37853ed0c28"
 RUN \
     case "${BUILD_ARCH}" in \
         amd64) TS_ARCH=amd64; TS_SHA256="${TAILSCALE_SHA256_AMD64}" ;; \
