@@ -56,7 +56,7 @@ args = ["--baseline", ".secrets.baseline"]
 
 [[repos]]
 repo = "https://github.com/astral-sh/ruff-pre-commit"
-rev = "9026c9127e153371d7a78dfcb0c45ae2046a3d10" # "v0.17.6"
+rev = "38633d9dcfcefeec97cfd6ca7d3466f08dd696d4" # frozen: v0.17.7
 
 [[repos.hooks]]
 id = "ruff-check"
@@ -91,7 +91,7 @@ files = '(\.sh$|/s6-overlay/scripts/[^/]+$)'
 
 [[repos]]
 repo = "https://github.com/AleksaC/hadolint-py"
-rev = "6e7504451511eaeb62a3e7f14d63b0296cbf86eb" # "v2.15.1"
+rev = "8a53051b5623bd74fe751b7865ed9407f4d59911" # frozen: v2.16.1
 
 [[repos.hooks]]
 id = "hadolint"
@@ -105,7 +105,7 @@ id = "actionlint"
 
 [[repos]]
 repo = "https://github.com/zizmorcore/zizmor-pre-commit"
-rev = "c92afdf2c6ca336aaa8f39e2bd8d48f62dbd8e1f" # "v1.31.1"
+rev = "c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8" # frozen: v1.33.1
 
 # Security audit of the GitHub Actions workflows (injection, unpinned actions,
 # credential persistence, ...).
