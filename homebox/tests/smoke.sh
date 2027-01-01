@@ -224,6 +224,9 @@ expect "claiming to be somebody else through Ingress" 401 \
 request "${json[@]}" --request PUT --cookie ha_user=bob --header "Authorization: ${bob}" \
     --data "{\"current\":\"\",\"new\":\"${password}\"}" \
     "${ingress}/api/v1/users/self/change-password" || fail "could not set a first password"
+expect "a Home Assistant session with direct access, on an account with a password" 401 \
+    "$(session "${bob}" -)"
+expect "the same session in the sidebar" 200 "$(session "${bob}" bob)"
 
 if command -v chromedriver >/dev/null; then
     node "${here}/sidebar.mjs" "${ingress}" || fail "signing in does not work in a browser"
@@ -274,6 +277,7 @@ expect "signing in with the setting off" 401 \
     "$(status --cookie ha_user=alice --header 'Content-Type: application/json' \
         --data '{}' "${ingress}/api/v1/${provider}")"
 expect "an earlier session with the setting off" 401 "$(session "${alice}" alice)"
+expect "the same on an account with a password" 401 "$(session "${bob}" bob)"
 request "${json[@]}" --output /dev/null --data \
     "{\"username\":\"bob@home-assistant.invalid\",\"password\":\"${password}\"}" \
     "${direct}/api/v1/users/login" || fail "a password does not keep an account usable with the setting off"

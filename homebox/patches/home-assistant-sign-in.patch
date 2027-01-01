@@ -28,7 +28,7 @@ index 68f9b93..36b5cc9 100644
  				Enabled: ctrl.config.Otel.Enabled,
  			},
 diff --git a/backend/app/api/middleware.go b/backend/app/api/middleware.go
-index 9eee274..db423b9 100644
+index 9eee274..003db6a 100644
 --- a/backend/app/api/middleware.go
 +++ b/backend/app/api/middleware.go
 @@ -13,6 +13,7 @@ import (
@@ -43,7 +43,7 @@ index 9eee274..db423b9 100644
  			}
  		}
  
-+		if err == nil && !providers.HomeAssistantSessionValid(r, a.conf.Options.HomeAssistantLogin, usr) {
++		if err == nil && !providers.HomeAssistantSessionValid(r, a.conf.Options.HomeAssistantLogin, usr, requestToken) {
 +			span.SetAttributes(attribute.String("auth.outcome", "other_home_assistant_user"))
 +			return validate.NewRequestError(errors.New("valid authorization token is required"), http.StatusUnauthorized)
 +		}
@@ -53,10 +53,10 @@ index 9eee274..db423b9 100644
  			// Session-token lookup missed. API keys are only accepted via the
 diff --git a/backend/app/api/providers/home_assistant.go b/backend/app/api/providers/home_assistant.go
 new file mode 100644
-index 0000000..b49142a
+index 0000000..662b42d
 --- /dev/null
 +++ b/backend/app/api/providers/home_assistant.go
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,86 @@
 +package providers
 +
 +import (
@@ -128,19 +128,20 @@ index 0000000..b49142a
 +// HomeAssistantSessionValid reports whether a session may be used for this
 +// request. Sessions of ordinary accounts always may.
 +//
-+// Homebox's cookies belong to the whole Home Assistant address and outlive a
-+// change of user there, so the session of a Home Assistant user is turned down
-+// once somebody else is signed in. It is also turned down where Home Assistant
-+// vouches for nobody, which is direct access and after the setting was turned
-+// off, unless the account has a password and could sign in there anyway.
-+func HomeAssistantSessionValid(r *http.Request, enabled bool, usr repo.UserOut) bool {
++// Homebox's cookies belong to the whole Home Assistant address, whatever the
++// port, and outlive a change of user there. So the session of a Home Assistant
++// user is turned down once somebody else is signed in. One that was handed out
++// on Home Assistant's word is also turned down where Home Assistant vouches for
++// nobody, which is direct access and after the setting was turned off. There it
++// takes a session that somebody gave a password for.
++func HomeAssistantSessionValid(r *http.Request, enabled bool, usr repo.UserOut, token string) bool {
 +	if !services.IsHomeAssistantUser(usr) {
 +		return true
 +	}
 +	if ha, ok := HomeAssistantUser(r, enabled); ok {
 +		return ha.ID == *usr.OidcSubject
 +	}
-+	return usr.PasswordHash != ""
++	return !services.IsHomeAssistantSession(token)
 +}
 diff --git a/backend/app/api/routes.go b/backend/app/api/routes.go
 index ecc5785..71f5348 100644
@@ -155,10 +156,38 @@ index ecc5785..71f5348 100644
  
  		r.Post("/users/register", chain.ToHandlerFunc(v1Ctrl.HandleUserRegistration(), a.mwRegisterRateLimit))
 diff --git a/backend/internal/core/services/service_user.go b/backend/internal/core/services/service_user.go
-index 0b9d622..58e6e56 100644
+index 0b9d622..4a9bf23 100644
 --- a/backend/internal/core/services/service_user.go
 +++ b/backend/internal/core/services/service_user.go
-@@ -727,6 +727,12 @@ func (svc *UserService) ChangePassword(ctx Context, current string, new string)
+@@ -321,7 +321,7 @@ func (svc *UserService) createSessionToken(ctx context.Context, userID uuid.UUID
+ 		))
+ 	defer span.End()
+ 
+-	attachmentToken := hasher.GenerateTokenCtx(ctx)
++	attachmentToken := newSessionToken(ctx)
+ 
+ 	expiresAt := time.Now().Add(oneWeek)
+ 	if extendedSession {
+@@ -345,7 +345,7 @@ func (svc *UserService) createSessionToken(ctx context.Context, userID uuid.UUID
+ 	}
+ 	attSpan.End()
+ 
+-	userToken := hasher.GenerateTokenCtx(ctx)
++	userToken := newSessionToken(ctx)
+ 	data := repo.UserAuthTokenCreate{
+ 		UserID:    userID,
+ 		TokenHash: userToken.Hash,
+@@ -677,6 +677,9 @@ func (svc *UserService) RenewToken(ctx context.Context, token string) (UserAuthT
+ 		attribute.String("user.id", dbToken.ID.String()),
+ 	)
+ 
++	if IsHomeAssistantSession(token) {
++		ctx = withHomeAssistantSession(ctx)
++	}
+ 	out, err := svc.createSessionToken(ctx, dbToken.ID, false)
+ 	if err != nil {
+ 		recordServiceSpanError(span, err)
+@@ -727,6 +730,12 @@ func (svc *UserService) ChangePassword(ctx Context, current string, new string)
  	}
  
  	match, _ := hasher.CheckPasswordHashCtx(spanCtx, current, usr.PasswordHash)
@@ -173,10 +202,10 @@ index 0b9d622..58e6e56 100644
  		span.SetAttributes(attribute.String("change_password.outcome", "current_password_incorrect"))
 diff --git a/backend/internal/core/services/service_user_home_assistant.go b/backend/internal/core/services/service_user_home_assistant.go
 new file mode 100644
-index 0000000..2e38a3f
+index 0000000..2c57c64
 --- /dev/null
 +++ b/backend/internal/core/services/service_user_home_assistant.go
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,153 @@
 +package services
 +
 +import (
@@ -189,6 +218,7 @@ index 0000000..2e38a3f
 +	"github.com/rs/zerolog/log"
 +	"github.com/sysadminsmedia/homebox/backend/internal/data/ent"
 +	"github.com/sysadminsmedia/homebox/backend/internal/data/repo"
++	"github.com/sysadminsmedia/homebox/backend/pkgs/hasher"
 +)
 +
 +// HomeAssistantIssuer marks an account as belonging to a Home Assistant user.
@@ -252,7 +282,33 @@ index 0000000..2e38a3f
 +		}
 +	}
 +
-+	return svc.createSessionToken(ctx, usr.ID, true)
++	return svc.createSessionToken(withHomeAssistantSession(ctx), usr.ID, true)
++}
++
++// homeAssistantTokenPrefix starts the tokens of sessions Home Assistant vouched
++// for, as opposed to ones somebody gave a password for. The stored hash covers
++// it, so a token with it taken off is just an unknown one.
++const homeAssistantTokenPrefix = "HA-"
++
++type homeAssistantSessionKey struct{}
++
++func withHomeAssistantSession(ctx context.Context) context.Context {
++	return context.WithValue(ctx, homeAssistantSessionKey{}, true)
++}
++
++func newSessionToken(ctx context.Context) hasher.Token {
++	token := hasher.GenerateTokenCtx(ctx)
++	if ctx.Value(homeAssistantSessionKey{}) != nil {
++		token.Raw = homeAssistantTokenPrefix + token.Raw
++		token.Hash = hasher.HashToken(token.Raw)
++	}
++	return token
++}
++
++// IsHomeAssistantSession reports whether a session token was handed out on Home
++// Assistant's word.
++func IsHomeAssistantSession(token string) bool {
++	return strings.HasPrefix(token, homeAssistantTokenPrefix)
 +}
 +
 +func (svc *UserService) registerHomeAssistantUser(ctx context.Context, ha HomeAssistantUser) (repo.UserOut, error) {

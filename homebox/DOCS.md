@@ -224,9 +224,9 @@ by mail. Just open Homebox from the sidebar again.
 
 Homebox then asks everybody for an email address and password, in the sidebar
 too. Nothing is deleted: the accounts and the inventory stay, and turning the
-option back on brings everything back as it was. But an account that has no
-password cannot be used in the meantime, and sessions of such accounts stop
-working at once.
+option back on brings everything back as it was. But everybody who was signed
+in by Home Assistant is signed out, and an account that has no password cannot
+be used in the meantime.
 
 So have at least one owner of the inventory set a password first, as described
 above. API keys that people made keep working until they expire or are deleted.
