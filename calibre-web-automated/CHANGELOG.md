@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the bundled Tailscale client from 1.106.4 to 1.106.6.
+
 ## [4.1.121.0] - 2027-01-01
 
 ### Changed
