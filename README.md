@@ -43,6 +43,9 @@ prek install
 linters, formatters); CI runs them too, so nothing depends on the hooks being
 installed.
 
+In Claude Code sessions, `.claude/settings.json` blocks Claude from running
+`git commit --no-verify`, which would skip them.
+
 ## Releasing
 
 Each add-on is versioned and released on its own, tagged `<slug>-v<version>`.
