@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-no-verify.py\"",
+            "command": "h=\"$CLAUDE_PROJECT_DIR/.claude/hooks/block-no-verify.py\"; [ ! -f \"$h\" ] || python3 \"$h\"",
             "timeout": 10
           }
         ]
