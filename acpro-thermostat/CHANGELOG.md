@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-01
+
 ### Security
 
 - The add-on no longer runs on the host's network. It now lives on Home
@@ -42,6 +44,7 @@
   ends the deprecation warning at start-up and stops s6-overlay writing to
   `/etc` on every start.
 - Updated the Home Assistant base image from 3.13-alpine3.24-2026.08.0 to 3.13-alpine3.24-2026.11.1.
+- Updated the Python packages the add-on ships: cryptography 50.0.2 to 51.0.1.
 
 ### Removed
 
