@@ -86,7 +86,12 @@ set_options() {
         certfile: "fullchain.pem", keyfile: "privkey.pem"}}' \
         > "${scratch}/options.json"
 }
+set_supervisor() {
+    jq --null-input --compact-output --arg version "$1" \
+        '{result: "ok", data: {supervisor: $version}}' > "${scratch}/info.json"
+}
 set_options true
+set_supervisor 2026.10.4
 
 alice_id=a11ce000000000000000000000000000
 bob_id=b0b00000000000000000000000000000
@@ -114,6 +119,7 @@ http {
         location = /addons/self/options/config {
             alias /smoke/options.json;
         }
+        location = /info { alias /smoke/info.json; }
         location ${ingress_path}/ {
             proxy_http_version 1.1;
             proxy_set_header Connection \$connection_upgrade;
@@ -278,6 +284,16 @@ request "${json[@]}" --header "Authorization: ${auth}" "${ingress}/api/v1/tags" 
     || fail "the tag is gone after replacing the container"
 [[ "$(docker exec "${id}-addon" sha256sum /data/homebox/api_key_pepper)" == "${pepper}" ]] \
     || fail "the API key pepper changed, which invalidates every API key"
+stop_addon
+
+# --- A Supervisor that lets people claim to be an administrator --------------
+docker rm "${id}-addon" >/dev/null
+set_options true
+set_supervisor 2026.10.3
+start_addon
+expect "signing in on a Supervisor before 2026.10.4" 401 \
+    "$(status --cookie ha_user=alice --header 'Content-Type: application/json' \
+        --data '{}' "${ingress}/api/v1/${provider}")"
 stop_addon
 
 echo "smoke: ${image} runs Homebox ${running}, works through Ingress, signs in Home Assistant users and keeps its data"

@@ -5,7 +5,10 @@
 # Runs the Homebox server
 # ==============================================================================
 declare log_level
+declare oldest
 declare option
+declare supervisor
+declare supervisor_needed="2026.10.4"
 declare value
 declare -A mailer
 
@@ -60,8 +63,24 @@ fi
 
 # Signs in whoever Home Assistant says is at the sidebar. The NGINX in front is
 # what makes that safe to believe: see the headers in its two templates.
-HBOX_OPTIONS_HOME_ASSISTANT_LOGIN=$(bashio::config 'home_assistant_sign_in' 'true')
-export HBOX_OPTIONS_HOME_ASSISTANT_LOGIN
+#
+# It also takes a Supervisor that drops all of these headers from what the
+# browser sends. Before 2026.10.4 anybody could claim to be an administrator,
+# so there, or when the version is not known, nobody is signed in this way.
+export HBOX_OPTIONS_HOME_ASSISTANT_LOGIN="false"
+if bashio::config.true 'home_assistant_sign_in'; then
+    supervisor=$(bashio::info.supervisor || true)
+    oldest=$(printf '%s\n' "${supervisor_needed}" "${supervisor}" \
+        | sort -V | sed -n 1p)
+    if [[ "${supervisor}" =~ ^[0-9]{4}\.[0-9]+\.[0-9]+ ]] \
+        && [[ "${oldest}" == "${supervisor_needed}" ]]; then
+        export HBOX_OPTIONS_HOME_ASSISTANT_LOGIN="true"
+    else
+        bashio::log.warning \
+            "Signing in with Home Assistant stays off: it needs Supervisor" \
+            "${supervisor_needed} or newer, and this is ${supervisor:-unknown}"
+    fi
+fi
 
 HBOX_OPTIONS_ALLOW_REGISTRATION=$(bashio::config 'allow_registration' 'true')
 export HBOX_OPTIONS_ALLOW_REGISTRATION

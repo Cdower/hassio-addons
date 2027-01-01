@@ -231,9 +231,9 @@ working at once.
 So have at least one owner of the inventory set a password first, as described
 above. API keys that people made keep working until they expire or are deleted.
 
-Use Home Assistant Supervisor 2026.10.4 or newer with this option. Older ones
-do not say who is an administrator, and let any Home Assistant user claim to be
-one.
+It takes Home Assistant Supervisor 2026.10.4 or newer. Older ones let any Home
+Assistant user claim to be an administrator, so the option does nothing there:
+Homebox asks for a password, and the log of the add-on says why.
 
 ## Direct access
 
