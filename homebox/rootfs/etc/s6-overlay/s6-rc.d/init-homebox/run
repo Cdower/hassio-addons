@@ -18,6 +18,8 @@ if ! bashio::fs.file_exists "/data/homebox/api_key_pepper"; then
     bashio::log.info "Generating an API key pepper..."
 
     pepper=$(head -c 48 /dev/urandom | base64 | tr -d '\n')
-    printf '%s' "${pepper}" > /data/homebox/api_key_pepper
-    chmod 600 /data/homebox/api_key_pepper
+    # Moved into place once it is complete, so that a start that is cut short
+    # does not leave an empty one behind for good.
+    (umask 077 && printf '%s' "${pepper}" > /data/homebox/api_key_pepper.new)
+    mv /data/homebox/api_key_pepper.new /data/homebox/api_key_pepper
 fi

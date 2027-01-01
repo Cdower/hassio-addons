@@ -95,6 +95,7 @@ set_supervisor 2026.10.4
 
 alice_id=a11ce000000000000000000000000000
 bob_id=b0b00000000000000000000000000000
+carol_id=ca401000000000000000000000000000
 
 # A cookie says who is signed in to Home Assistant. Without it nobody is, and
 # the Supervisor names nobody.
@@ -106,10 +107,10 @@ events {}
 http {
     access_log off;
     map \$http_upgrade \$connection_upgrade { default upgrade; '' ''; }
-    map \$cookie_ha_user \$user_id { alice ${alice_id}; bob ${bob_id}; }
-    map \$cookie_ha_user \$user_name { alice alice; bob bob; }
-    map \$cookie_ha_user \$user_display_name { alice "Alice Example"; bob "Bob Example"; }
-    map \$cookie_ha_user \$user_groups { alice system-users; bob system-admin; }
+    map \$cookie_ha_user \$user_id { alice ${alice_id}; bob ${bob_id}; carol ${carol_id}; }
+    map \$cookie_ha_user \$user_name { alice alice; bob bob; carol carol; }
+    map \$cookie_ha_user \$user_display_name { alice "Alice Example"; bob "Bob Example"; carol "Carol Example"; }
+    map \$cookie_ha_user \$user_groups { alice system-users; bob system-admin; carol system-users; }
     server {
         listen 80;
         default_type application/json;
@@ -227,6 +228,20 @@ request "${json[@]}" --request PUT --cookie ha_user=bob --header "Authorization:
 expect "a Home Assistant session with direct access, on an account with a password" 401 \
     "$(session "${bob}" -)"
 expect "the same session in the sidebar" 200 "$(session "${bob}" bob)"
+
+# Somebody removed from the inventory gets the login page, not a page on which
+# everything is forbidden.
+carol=$(sign_in carol) || fail "could not sign in as a third Home Assistant user"
+carol_account=$(request "${json[@]}" --cookie ha_user=carol --header "Authorization: ${carol}" \
+    "${ingress}/api/v1/users/self" | jq --exit-status --raw-output '.item.id') \
+    || fail "could not look up the third Home Assistant user"
+expect "removing somebody from the inventory" 204 \
+    "$(status --request DELETE --cookie ha_user=bob --header "Authorization: ${bob}" \
+        "${ingress}/api/v1/groups/members/${carol_account}")"
+expect "the session of somebody removed from the inventory" 401 "$(session "${carol}" carol)"
+expect "signing in after being removed from the inventory" 401 \
+    "$(status --cookie ha_user=carol --header 'Content-Type: application/json' \
+        --data '{}' "${ingress}/api/v1/${provider}")"
 
 if command -v chromedriver >/dev/null; then
     node "${here}/sidebar.mjs" "${ingress}" || fail "signing in does not work in a browser"

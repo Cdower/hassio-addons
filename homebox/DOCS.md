@@ -205,11 +205,15 @@ With [`home_assistant_sign_in`](#option-home_assistant_sign_in) on:
   there is none. If you had one before you turned this on, that is the one your
   whole household gets to see and edit.
 - The first person to open Homebox, and every Home Assistant administrator, is
-  an owner of that inventory and can rename it, delete it and decide who is in
-  it. Everybody else is a member and can change what is in it. Taking away
+  an owner of that inventory and can rename it and decide who is in it. Nobody
+  can delete it while the option is on. Everybody else is a member and can change what is in it. Taking away
   somebody's administrator rights in Home Assistant does not change this.
-- Signing out of Homebox shows its login page, where you can use another
-  account or continue with Home Assistant.
+- Somebody an owner removed from the inventory, and who is in no other, is not
+  signed in anymore and gets the login page. Homebox cannot add them back; they
+  need an account with a password, made with an invitation.
+- Signing out of Homebox shows its login page, where you can use an account that
+  does not come from Home Assistant, or continue with Home Assistant. The
+  account of another Home Assistant user does not work there.
 
 It only works in the sidebar. With [direct access](#direct-access) nobody can
 tell who is signed in to Home Assistant, so Homebox asks for an email address
@@ -289,7 +293,10 @@ a time:
 1. In the old Homebox, open Tools, create a backup of the collection and
    download the zip. Homebox 0.26.2 makes one backup per start, so restart it
    if the next one fails.
-1. Install this add-on, register an account, and leave its collection empty.
+1. Install this add-on, open it from the sidebar, and leave its collection
+   empty. That collection is the one everybody shares. With
+   [`home_assistant_sign_in`](#option-home_assistant_sign_in) off, register an
+   account first.
 1. Restore the zip into that empty collection, on the same page.
 1. Check the result, attachments included, before you uninstall the old one.
 

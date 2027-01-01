@@ -27,6 +27,28 @@ index 68f9b93..36b5cc9 100644
  			Telemetry: TelemetryStatus{
  				Enabled: ctrl.config.Otel.Enabled,
  			},
+diff --git a/backend/app/api/handlers/v1/v1_ctrl_group.go b/backend/app/api/handlers/v1/v1_ctrl_group.go
+index 116f324..eb56f63 100644
+--- a/backend/app/api/handlers/v1/v1_ctrl_group.go
++++ b/backend/app/api/handlers/v1/v1_ctrl_group.go
+@@ -173,6 +173,17 @@ func (ctrl *V1Controller) HandleGroupDelete() errchain.HandlerFunc {
+ 			return nil, validate.NewRequestError(errors.New("cannot delete the only group you are a member of"), http.StatusBadRequest)
+ 		}
+ 
++		// Safeguard: people coming from Home Assistant join this one
++		if ctrl.config.Options.HomeAssistantLogin {
++			sharedID, _, err := ctrl.repo.Groups.SharedGroup(auth)
++			if err != nil {
++				return nil, err
++			}
++			if auth.GID == sharedID {
++				return nil, validate.NewRequestError(errors.New("cannot delete the group shared by Home Assistant users"), http.StatusBadRequest)
++			}
++		}
++
+ 		// If the group being deleted is the user's default group, reassign to another group
+ 		if currentUser.DefaultGroupID == auth.GID {
+ 			// Find another group the user is a member of
 diff --git a/backend/app/api/middleware.go b/backend/app/api/middleware.go
 index 9eee274..003db6a 100644
 --- a/backend/app/api/middleware.go
@@ -53,10 +75,10 @@ index 9eee274..003db6a 100644
  			// Session-token lookup missed. API keys are only accepted via the
 diff --git a/backend/app/api/providers/home_assistant.go b/backend/app/api/providers/home_assistant.go
 new file mode 100644
-index 0000000..662b42d
+index 0000000..6dd5473
 --- /dev/null
 +++ b/backend/app/api/providers/home_assistant.go
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,93 @@
 +package providers
 +
 +import (
@@ -134,9 +156,16 @@ index 0000000..662b42d
 +// on Home Assistant's word is also turned down where Home Assistant vouches for
 +// nobody, which is direct access and after the setting was turned off. There it
 +// takes a session that somebody gave a password for.
++//
++// Nor is there a session for somebody who is in no inventory anymore. Homebox
++// would answer everything with "forbidden", signing out included, and leave
++// them on an empty page; this way they get the login page.
 +func HomeAssistantSessionValid(r *http.Request, enabled bool, usr repo.UserOut, token string) bool {
 +	if !services.IsHomeAssistantUser(usr) {
 +		return true
++	}
++	if len(usr.GroupIDs) == 0 {
++		return false
 +	}
 +	if ha, ok := HomeAssistantUser(r, enabled); ok {
 +		return ha.ID == *usr.OidcSubject
@@ -202,14 +231,15 @@ index 0b9d622..4a9bf23 100644
  		span.SetAttributes(attribute.String("change_password.outcome", "current_password_incorrect"))
 diff --git a/backend/internal/core/services/service_user_home_assistant.go b/backend/internal/core/services/service_user_home_assistant.go
 new file mode 100644
-index 0000000..2c57c64
+index 0000000..80041e8
 --- /dev/null
 +++ b/backend/internal/core/services/service_user_home_assistant.go
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,157 @@
 +package services
 +
 +import (
 +	"context"
++	"errors"
 +	"regexp"
 +	"strings"
 +	"sync"
@@ -268,6 +298,9 @@ index 0000000..2c57c64
 +		}
 +	case err != nil:
 +		return UserAuthTokenDetail{}, err
++	case len(usr.GroupIDs) == 0:
++		// An owner took them out. See providers.HomeAssistantSessionValid.
++		return UserAuthTokenDetail{}, errors.New("this Home Assistant user is not in any inventory")
 +	case ha.IsAdmin:
 +		// Somebody made an administrator since. Nobody is ever demoted here, as
 +		// being an owner can also have been granted inside Homebox.
@@ -361,10 +394,10 @@ index 0000000..2c57c64
 +}
 diff --git a/backend/internal/data/repo/repo_group_shared.go b/backend/internal/data/repo/repo_group_shared.go
 new file mode 100644
-index 0000000..ee32a1b
+index 0000000..99f0ed7
 --- /dev/null
 +++ b/backend/internal/data/repo/repo_group_shared.go
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,41 @@
 +package repo
 +
 +import (
@@ -376,12 +409,13 @@ index 0000000..ee32a1b
 +	"github.com/sysadminsmedia/homebox/backend/internal/data/ent/usergroup"
 +)
 +
-+// SharedGroup finds the group that people coming from Home Assistant share:
-+// the oldest one that still has a member. It returns uuid.Nil if there is none,
-+// and whether anybody owns it.
++// SharedGroup finds the group that people coming from Home Assistant share: the
++// oldest one. It returns uuid.Nil if there is none, and whether anybody owns it.
++//
++// HandleGroupDelete keeps it from being deleted, as the next oldest would take
++// its place, and that can be somebody's private one.
 +func (r *GroupRepository) SharedGroup(ctx context.Context) (uuid.UUID, bool, error) {
 +	id, err := r.db.Group.Query().
-+		Where(group.HasUsers()).
 +		Order(ent.Asc(group.FieldCreatedAt), ent.Asc(group.FieldID)).
 +		FirstID(ctx)
 +	if ent.IsNotFound(err) {
@@ -405,6 +439,25 @@ index 0000000..ee32a1b
 +		SetRole(usergroup.RoleOwner).
 +		Exec(ctx)
 +}
+diff --git a/backend/internal/data/repo/repo_users.go b/backend/internal/data/repo/repo_users.go
+index b1c3ea4..8d45df3 100644
+--- a/backend/internal/data/repo/repo_users.go
++++ b/backend/internal/data/repo/repo_users.go
+@@ -322,7 +322,13 @@ func (r *UserRepository) UpdateDefaultGroup(ctx context.Context, id uuid.UUID, g
+ 		))
+ 	defer span.End()
+ 
+-	err := r.db.User.UpdateOneID(id).SetDefaultGroupID(groupID).Exec(ctx)
++	q := r.db.User.UpdateOneID(id)
++	if groupID == uuid.Nil {
++		q.ClearDefaultGroupID() // no group has this ID, so setting it fails
++	} else {
++		q.SetDefaultGroupID(groupID)
++	}
++	err := q.Exec(ctx)
+ 	recordSpanError(span, err)
+ 	return err
+ }
 diff --git a/backend/internal/sys/config/conf.go b/backend/internal/sys/config/conf.go
 index 6c55d89..918404f 100644
 --- a/backend/internal/sys/config/conf.go
