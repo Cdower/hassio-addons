@@ -1,0 +1,27 @@
+# Changelog
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-31
+
+First release, with Homebox [0.27.1][homebox-0.27.1].
+
+### Added
+
+- The Homebox add-on from the Home Assistant Community Apps, copied from its
+  development version of December 31, 2026 (commit
+  [`ea0e0a5`](https://github.com/hassio-addons/app-homebox/tree/ea0e0a5/homebox)).
+  The Community Apps' own 0.1.0 release has Homebox 0.26.2; since then Homebox
+  0.27.0 fixed 15 security issues, and 0.27.1 is a security release as well.
+
+### Changed
+
+Compared to the Community Apps add-on:
+
+- The Homebox source is verified against a pinned checksum, and the Node and
+  Go images it is built with are pinned by digest.
+- pnpm is the version Homebox's `package.json` names, not a separate pin.
+- The Alpine packages are pinned to their minor version, so that a fixed
+  build of one does not break the add-on's build.
+
+[homebox-0.27.1]: https://github.com/sysadminsmedia/homebox/releases/tag/v0.27.1

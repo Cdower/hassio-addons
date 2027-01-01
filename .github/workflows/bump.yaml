@@ -19,6 +19,7 @@ on:
         options:
           - acpro-thermostat
           - calibre-web-automated
+          - homebox
       # A dispatch form cannot show a value read from the repository, so the
       # next version is worked out in the job when this is left empty.
       version:

@@ -1,0 +1,9 @@
+---
+build_from:
+  amd64: ghcr.io/hassio-addons/base:22.0.1
+  aarch64: ghcr.io/hassio-addons/base:22.0.1
+labels:
+  org.opencontainers.image.title: Homebox
+  org.opencontainers.image.licenses: AGPL-3.0
+  org.opencontainers.image.source: https://github.com/Cdower/hassio-addons
+  org.opencontainers.image.documentation: https://github.com/Cdower/hassio-addons/tree/main/homebox

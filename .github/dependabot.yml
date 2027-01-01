@@ -7,7 +7,8 @@
 # - each add-on's Python dependencies (pyproject.toml + uv.lock, runtime and
 #   the CI-only `test` group alike);
 # - the test environment of the custom integration under tests/;
-# - the uv image the add-ons' Dockerfiles build with.
+# - the uv image the Python add-ons' Dockerfiles build with, and the Node and
+#   Go images Homebox is built with.
 #
 # Not Dependabot's to move, because it only reads literal `FROM` lines and
 # knows neither prek.toml nor a tarball pinned by hash. The Pins workflow
@@ -15,7 +16,8 @@
 # the prek hooks; the Base image workflow covers the Calibre-Web NextGen base
 # image and reports the upstream drift the add-on must be checked against; the
 # Tailscale workflow covers the bundled Tailscale client. prek itself follows
-# the prek-action pin (see ci.yaml).
+# the prek-action pin (see ci.yaml). Homebox itself and its base image are
+# moved by hand (see RELEASING.md).
 #
 # Keep requirement names in pyproject.toml lower case: Dependabot's uv updater
 # matches them case-sensitively and fails on a mixed-case pin.
@@ -89,7 +91,7 @@ updates:
         patterns:
           - "*"
 
-  # Both add-ons build with the same uv image and CI requires them to agree
+  # Both Python add-ons build with the same uv image and CI requires them to agree
   # (the tests run on the uv version the Dockerfiles pin), so the two
   # directories are one entry and one group: a bump arrives as a single PR
   # that moves both Dockerfiles together.
@@ -103,5 +105,22 @@ updates:
       default-days: 7
     groups:
       docker:
+        patterns:
+          - "*"
+
+  # The toolchains the Homebox add-on compiles Homebox with. They follow the
+  # major version upstream builds with, so a new Node major is not proposed.
+  - package-ecosystem: docker
+    directory: /homebox
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: node
+        update-types:
+          - version-update:semver-major
+    groups:
+      homebox-toolchain:
         patterns:
           - "*"

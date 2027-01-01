@@ -18,6 +18,7 @@ on:
         options:
           - acpro-thermostat
           - calibre-web-automated
+          - homebox
       prerelease:
         description: Mark the GitHub release as a pre-release
         required: false

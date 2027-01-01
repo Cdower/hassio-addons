@@ -19,8 +19,8 @@ images nobody can install. `Deploy` fails the build rather than let that
 through.
 
 Version numbers are per add-on and unrelated to each other. Calibre-Web
-Automated tracks its upstream release (`4.0.6.x`); AC Pro Thermostat uses plain
-semver.
+Automated tracks its upstream release (`4.0.6.x`); AC Pro Thermostat and Homebox
+use plain semver.
 
 > Tags from before the repository held more than one add-on are bare
 > (`v4.0.6.10`) and all refer to Calibre-Web Automated. They are kept as
@@ -68,7 +68,7 @@ Bump works out the new version when its version box is left empty:
   `4.1.76.0`). With the same base image, the last number goes up by one
   (`4.1.76.0` becomes `4.1.76.1`). Today that is Calibre-Web Automated.
 - Any other add-on has its last number raised by one (`1.0.1` becomes
-  `1.0.2`). Today that is AC Pro Thermostat.
+  `1.0.2`). Today that is AC Pro Thermostat and Homebox.
 
 Type the version instead for anything else, such as a new minor or major
 version of AC Pro Thermostat. The run's **dry_run** option shows the version
@@ -139,11 +139,13 @@ request:
 | GitHub Actions (commit SHAs) | Dependabot, one grouped PR a week |
 | Add-on Python dependencies (`pyproject.toml`, `uv.lock`) | Dependabot |
 | The Sleeptracker test environment (`tests/sleeptracker`), and through its test harness the Home Assistant version the tests run on | Dependabot, one grouped PR |
-| The uv image both add-ons build with | Dependabot, one PR for both Dockerfiles |
+| The uv image the two Python add-ons build with | Dependabot, one PR for both Dockerfiles |
 | prek, the hook runner | Follows the `j178/prek-action` pin: CI installs the newest prek that action release has a checksum for |
 | prek hooks (`prek.toml`) | **Pins** workflow |
 | AC Pro Thermostat's Home Assistant base image | **Pins** workflow |
 | Calibre-Web NextGen base image | **Base image** workflow |
+| The Node and Go images Homebox is built with | Dependabot, one PR |
+| Homebox itself, and the base image of its add-on | By hand, see [Homebox updates](#homebox-updates) |
 | Bundled Tailscale client | **Tailscale** workflow |
 | `cryptography` and `werkzeug` in calibre-web-automated's `test` group | By hand with the base image: CI's build job fails when one is behind the image. Dependabot's security updates also move them, past the image if need be, and CI then warns |
 
@@ -213,6 +215,28 @@ the two tags:
 The workflow leaves `version:` alone. After merging, release it as usual:
 Bump, which works out `<upstream version>.0` (for example `4.1.58.0`) when its
 version is left empty, then Release.
+
+## Homebox updates
+
+No workflow moves these yet. Homebox's releases are at
+<https://github.com/sysadminsmedia/homebox/releases>; to move to one:
+
+1. Set `HOMEBOX_VERSION` and `HOMEBOX_SHA256` in `homebox/Dockerfile`; the
+   comment above them has the command for the checksum.
+2. Push. The build stops if a patch in `homebox/patches` no longer applies,
+   and CI then starts the image (`homebox/tests/smoke.sh`) and checks the
+   version, the sidebar and that data survives an update. If a patch does not
+   apply, look at how [the add-on this one was copied from][app-homebox]
+   changed it. New places where Homebox builds an address from the site root
+   do not fail anything: after a minor release, click through the sidebar.
+3. Add a line under `## [Unreleased]` in `homebox/CHANGELOG.md`.
+
+The add-on's base image, `ghcr.io/hassio-addons/base`, is named in
+`homebox/build.yaml` and in the Dockerfile's `BUILD_FROM`. Move both together.
+A new major version can bring a new Alpine release, and with it newer minor
+versions of the packages the Dockerfile installs.
+
+[app-homebox]: https://github.com/hassio-addons/app-homebox
 
 ## CI on bump PRs
 
