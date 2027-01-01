@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The MQTT broker and the host's networks are now asked for over the unix
+  socket the Supervisor gives each add-on, rather than over `http://supervisor`
+  with the add-on's token, which the Supervisor has deprecated and logs a
+  warning about. A Supervisor too old to offer a socket is still asked the
+  earlier way.
+
 ## [1.1.0] - 2027-01-01
 
 ### Security
