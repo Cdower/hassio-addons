@@ -1,4 +1,4 @@
-ARG BUILD_FROM="ghcr.io/home-assistant/amd64-base-python:3.13-alpine3.24-2026.11.0"
+ARG BUILD_FROM="ghcr.io/home-assistant/amd64-base-python:3.13-alpine3.24-2026.11.1"
 
 # uv (https://docs.astral.sh/uv/) installs the add-on's Python dependencies
 # from pyproject.toml / uv.lock. This stage only supplies the binary, which is
