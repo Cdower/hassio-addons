@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Starts the add-on image the way the Supervisor does and checks that Homebox
 # works in it: the version is the one the Dockerfile pins, the pages are
-# rewritten for the Home Assistant sidebar, and what is stored in /data
-# survives the container being replaced, which is what an update does.
+# rewritten for the Home Assistant sidebar, people signed in to Home Assistant
+# are signed in to Homebox as themselves and only there, and what is stored in
+# /data survives the container being replaced, which is what an update does.
 #
 # Two containers stand in for a Home Assistant installation. One is the
 # add-on. The other has the Supervisor's address, answers the few API calls
@@ -76,6 +77,22 @@ stop_addon() {
     [[ "${code}" == "0" ]] || fail "the add-on exited with ${code} when stopped"
 }
 
+# The add-on reads its options when it starts.
+set_options() {
+    jq --null-input --compact-output --argjson sign_in "$1" '{result: "ok", data: {
+        home_assistant_sign_in: $sign_in, allow_registration: true,
+        auto_increment_asset_id: true, max_upload_size: 10,
+        smtp_host: "mail.example.com", ssl: false,
+        certfile: "fullchain.pem", keyfile: "privkey.pem"}}' \
+        > "${scratch}/options.json"
+}
+set_options true
+
+alice_id=a11ce000000000000000000000000000
+bob_id=b0b00000000000000000000000000000
+
+# A cookie says who is signed in to Home Assistant. Without it nobody is, and
+# the Supervisor names nobody.
 cat > "${scratch}/nginx.conf" <<NGINX
 daemon off;
 error_log stderr;
@@ -84,6 +101,10 @@ events {}
 http {
     access_log off;
     map \$http_upgrade \$connection_upgrade { default upgrade; '' ''; }
+    map \$cookie_ha_user \$user_id { alice ${alice_id}; bob ${bob_id}; }
+    map \$cookie_ha_user \$user_name { alice alice; bob bob; }
+    map \$cookie_ha_user \$user_display_name { alice "Alice Example"; bob "Bob Example"; }
+    map \$cookie_ha_user \$user_groups { alice system-users; bob system-admin; }
     server {
         listen 80;
         default_type application/json;
@@ -91,7 +112,7 @@ http {
             return 200 '{"result":"ok","data":{"name":"Homebox","slug":"homebox","ip_address":"${addon_ip}","ingress_port":1337}}';
         }
         location = /addons/self/options/config {
-            return 200 '{"result":"ok","data":{"allow_registration":true,"auto_increment_asset_id":true,"max_upload_size":10,"smtp_host":"mail.example.com","ssl":false,"certfile":"fullchain.pem","keyfile":"privkey.pem"}}';
+            alias /smoke/options.json;
         }
         location ${ingress_path}/ {
             proxy_http_version 1.1;
@@ -100,6 +121,10 @@ http {
             proxy_set_header Upgrade \$http_upgrade;
             proxy_set_header X-Forwarded-For "\$http_x_forwarded_for, 172.30.32.1";
             proxy_set_header X-Ingress-Path ${ingress_path};
+            proxy_set_header X-Remote-User-Id \$user_id;
+            proxy_set_header X-Remote-User-Name \$user_name;
+            proxy_set_header X-Remote-User-Display-Name \$user_display_name;
+            proxy_set_header X-Remote-User-Groups \$user_groups;
             proxy_pass http://${addon_ip}:1337/;
         }
         location / { return 200 '{"result":"ok","data":{}}'; }
@@ -107,13 +132,13 @@ http {
 }
 NGINX
 chmod a+rx "${scratch}"
-chmod a+r "${scratch}/nginx.conf"
+chmod a+r "${scratch}"/*
 
 docker network create --subnet "${subnet}" "${id}" >/dev/null
 docker volume create "${id}" >/dev/null
 docker run --detach --name "${id}-supervisor" \
     --network "${id}" --ip "${supervisor_ip}" --network-alias supervisor \
-    --volume "${scratch}/nginx.conf:/smoke/nginx.conf:ro" \
+    --volume "${scratch}:/smoke:ro" \
     --entrypoint nginx "${image}" -c /smoke/nginx.conf >/dev/null
 start_addon
 
@@ -147,9 +172,59 @@ if docker exec "${id}-addon" sh -c \
     fail "Homebox was started with the word null for an option that is not set"
 fi
 
-# --- What is stored outlives the container ------------------------------------
 password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 json=(--fail --header 'Content-Type: application/json')
+
+# --- Signing in through Home Assistant ---------------------------------------
+provider='users/login?provider=homeassistant'
+sign_in() {
+    request "${json[@]}" --cookie "ha_user=$1" --data '{}' "${ingress}/api/v1/${provider}" \
+        | jq --exit-status --raw-output '.token'
+}
+# What a request is answered with: status <curl arguments>
+status() { request --output /dev/null --write-out '%{http_code}' "$@"; }
+# What a session is worth: session <token> <user in the sidebar, or - for direct>
+session() {
+    local base="${ingress}"
+    [[ "$2" != "-" ]] || base="${direct}"
+    status --cookie "ha_user=$2" --header "Authorization: $1" "${base}/api/v1/users/self"
+}
+expect() { [[ "$2" == "$3" ]] || fail "$1: expected $2, got $3"; }
+
+alice=$(sign_in alice) || fail "could not sign in as a Home Assistant user"
+bob=$(sign_in bob) || fail "could not sign in as a second Home Assistant user"
+request --fail --cookie ha_user=bob --header "Authorization: ${bob}" \
+    "${ingress}/api/v1/groups/members" \
+    | jq --exit-status '[.[].name] | sort == ["Alice Example", "Bob Example"]' >/dev/null \
+    || fail "the Home Assistant users do not share one inventory"
+
+expect "somebody's own session in the sidebar" 200 "$(session "${alice}" alice)"
+expect "a session after somebody else signed in to Home Assistant" 401 "$(session "${alice}" bob)"
+expect "a Home Assistant session with direct access" 401 "$(session "${alice}" -)"
+expect "signing in when Home Assistant names nobody" 401 \
+    "$(status --header 'Content-Type: application/json' --data '{}' "${ingress}/api/v1/${provider}")"
+for header in X-Remote-User-Id x-remote-user-id; do
+    expect "claiming to be somebody with direct access" 401 \
+        "$(status --header 'Content-Type: application/json' --header "${header}: ${alice_id}" \
+            --data '{}' "${direct}/api/v1/${provider}")"
+done
+# Supervisors before 2026.10.3 let a second header through next to their own.
+expect "claiming to be somebody else through Ingress" 401 \
+    "$(status --header 'Content-Type: application/json' --header "X-Remote-User-Id: ${alice_id}" \
+        --header "x-remote-user-id: ${bob_id}" --data '{}' "http://${addon_ip}:1337/api/v1/${provider}")"
+
+# Bob sets a password, which is how an account outlives the setting.
+request "${json[@]}" --request PUT --cookie ha_user=bob --header "Authorization: ${bob}" \
+    --data "{\"current\":\"\",\"new\":\"${password}\"}" \
+    "${ingress}/api/v1/users/self/change-password" || fail "could not set a first password"
+
+if command -v chromedriver >/dev/null; then
+    node "${here}/sidebar.mjs" "${ingress}" || fail "signing in does not work in a browser"
+else
+    echo "smoke: no chromedriver here, so the pages were not tried in a browser"
+fi
+
+# --- What is stored outlives the container ------------------------------------
 token() {
     request "${json[@]}" --data \
         "{\"username\":\"smoke@example.com\",\"password\":\"${password}\"}" \
@@ -182,9 +257,19 @@ code=$(login_as 192.0.2.10)
 
 pepper=$(docker exec "${id}-addon" sha256sum /data/homebox/api_key_pepper)
 
+# The setting is turned off at the same time, which takes a restart as well.
 stop_addon
 docker rm "${id}-addon" >/dev/null
+set_options false
 start_addon
+
+expect "signing in with the setting off" 401 \
+    "$(status --cookie ha_user=alice --header 'Content-Type: application/json' \
+        --data '{}' "${ingress}/api/v1/${provider}")"
+expect "an earlier session with the setting off" 401 "$(session "${alice}" alice)"
+request "${json[@]}" --output /dev/null --data \
+    "{\"username\":\"bob@home-assistant.invalid\",\"password\":\"${password}\"}" \
+    "${direct}/api/v1/users/login" || fail "a password does not keep an account usable with the setting off"
 
 auth=$(token) || fail "the account is gone after replacing the container"
 request "${json[@]}" --header "Authorization: ${auth}" "${ingress}/api/v1/tags" \
@@ -194,4 +279,4 @@ request "${json[@]}" --header "Authorization: ${auth}" "${ingress}/api/v1/tags" 
     || fail "the API key pepper changed, which invalidates every API key"
 stop_addon
 
-echo "smoke: ${image} runs Homebox ${running}, works through Ingress and keeps its data"
+echo "smoke: ${image} runs Homebox ${running}, works through Ingress, signs in Home Assistant users and keeps its data"

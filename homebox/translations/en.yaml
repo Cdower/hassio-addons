@@ -13,12 +13,19 @@ configuration:
       The address this app is reached at, for example
       `https://homebox.example.com`. Used for the links in the mail Homebox
       sends. Leave it empty when you only use this app from your own network.
+  home_assistant_sign_in:
+    name: Sign in with Home Assistant
+    description: >-
+      Everybody who opens Homebox from the sidebar is signed in as their Home
+      Assistant user, and they all share one inventory. Turn it off to have
+      Homebox ask for an account of its own. Accounts it made then only work
+      if their owner has set a password in Homebox.
   allow_registration:
     name: Allow registration
     description: >-
-      Let anybody who can reach this app create an account. You need this on to
-      make the first account; turn it off afterwards and invite the rest of the
-      household from inside Homebox.
+      Let anybody who can reach this app create an account with a password. You
+      only need it for an account that does not come from Home Assistant; turn
+      it off otherwise.
   auto_increment_asset_id:
     name: Automatic asset IDs
     description: >-

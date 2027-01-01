@@ -27,13 +27,19 @@ The first start creates the database before Homebox begins listening.
 
 ## Logging in for the first time
 
-Homebox ships with no accounts at all. The first screen offers to register one,
-and the account you make there is the administrator of your inventory.
+Open Homebox from the sidebar and you are in. Whoever is signed in to Home
+Assistant is signed in to Homebox as well, with an account that is made the
+first time they open it. Everybody shares one inventory. See
+[Signing in with Home Assistant](#signing-in-with-home-assistant).
 
-Once you have it, turn [`allow_registration`](#option-allow_registration) off.
-It is on by default only so that the first account can be made; leaving it on
-means anybody who can reach this app can make themselves one. Everybody else in
-the house is invited from inside Homebox instead.
+You can turn [`allow_registration`](#option-allow_registration) off right away.
+It is only there for accounts that do not come from Home Assistant, and leaving
+it on means anybody who can reach this app can make themselves one.
+
+With [`home_assistant_sign_in`](#option-home_assistant_sign_in) off, Homebox
+starts with no accounts at all. Its first screen offers to register one, and
+the account you make there owns the inventory. Turn `allow_registration` off
+after that, and invite everybody else from inside Homebox.
 
 ## Filling it up
 
@@ -59,6 +65,7 @@ Example app configuration:
 
 ```yaml
 log_level: info
+home_assistant_sign_in: true
 allow_registration: false
 auto_increment_asset_id: true
 max_upload_size: 25
@@ -102,13 +109,22 @@ Homebox has no way of working this out on its own, and uses it for the links in
 the mail it sends. Leave it empty when you only use this app from your own
 network and do not send mail from it.
 
+### Option: `home_assistant_sign_in`
+
+Signs people in to Homebox as their Home Assistant user when they open it from
+the sidebar, and is `true` by default. Only Home Assistant administrators can
+change the options of an add-on.
+
+See [Signing in with Home Assistant](#signing-in-with-home-assistant) for what
+it does, and for what to do before you turn it off.
+
 ### Option: `allow_registration`
 
 Lets anybody who can reach this app create an account, and is `true` by
 default.
 
-It has to be on to make the first account, since Homebox creates none of its
-own. Turn it off once you have one. Homebox is not built to be a public
+It has to be on to make an account with a password, unless the person has an
+invitation. Turn it off once you have the ones you need. Homebox is not built to be a public
 website, and an open registration form on a port you have forwarded is an open
 door.
 
@@ -178,6 +194,47 @@ The private key file to use for SSL.
 
 **Note**: _The file MUST be stored in `/ssl/`, which is the default_
 
+## Signing in with Home Assistant
+
+With [`home_assistant_sign_in`](#option-home_assistant_sign_in) on:
+
+- The first time somebody opens Homebox from the sidebar, they get an account
+  with their name from Home Assistant. It belongs to their Home Assistant user,
+  not to the name, so renaming either one changes nothing.
+- Everybody shares one inventory: the oldest one in Homebox, or a new one if
+  there is none. If you had one before you turned this on, that is the one your
+  whole household gets to see and edit.
+- The first person to open Homebox, and every Home Assistant administrator, is
+  an owner of that inventory and can rename it, delete it and decide who is in
+  it. Everybody else is a member and can change what is in it. Taking away
+  somebody's administrator rights in Home Assistant does not change this.
+- Signing out of Homebox shows its login page, where you can use another
+  account or continue with Home Assistant.
+
+It only works in the sidebar. With [direct access](#direct-access) nobody can
+tell who is signed in to Home Assistant, so Homebox asks for an email address
+and password there, and accounts made by Home Assistant have none to start with.
+To use yours there, open your profile in Homebox from the sidebar and choose
+"Change Password", leaving the current one empty. Your email address is on the
+same page. It is made up (`<username>@home-assistant.invalid`), because Home
+Assistant does not know your real one, so a forgotten password cannot be reset
+by mail. Just open Homebox from the sidebar again.
+
+### Turning it off
+
+Homebox then asks everybody for an email address and password, in the sidebar
+too. Nothing is deleted: the accounts and the inventory stay, and turning the
+option back on brings everything back as it was. But an account that has no
+password cannot be used in the meantime, and sessions of such accounts stop
+working at once.
+
+So have at least one owner of the inventory set a password first, as described
+above. API keys that people made keep working until they expire or are deleted.
+
+Use Home Assistant Supervisor 2026.10.4 or newer with this option. Older ones
+do not say who is an administrator, and let any Home Assistant user claim to be
+one.
+
 ## Direct access
 
 By default this app is only reachable through Home Assistant's Ingress, in a
@@ -188,8 +245,9 @@ configuration to expose it. You need this for anything that is not a browser
 sitting in front of Home Assistant: a phone scanning the QR code on a label, a
 reverse proxy of your own, or a script talking to the API.
 
-Homebox has its own accounts and its own login screen, so that port is guarded
-the same way the Ingress panel is. Turn on [`ssl`](#option-ssl) if you expose it
+Homebox has its own accounts and its own login screen, which is what guards that
+port. [Signing in with Home Assistant](#signing-in-with-home-assistant) does not
+work there. Turn on [`ssl`](#option-ssl) if you expose it
 to anything you do not trust.
 
 ## About Ingress and Homebox
@@ -199,7 +257,7 @@ path inside Home Assistant's instead, so out of the box the panel would load
 and then ask Home Assistant for Homebox's files rather than asking Homebox.
 
 This app makes it work anyway. The frontend is built from source here, so two
-small patches go on along the way: one adds a plugin that points Homebox's API
+small patches for this go on along the way: one adds a plugin that points Homebox's API
 at the path Ingress handed out, and one fixes the addresses the browser
 resolves by itself, where no plugin can reach. NGINX writes that path into the
 page per request, and Nuxt reads it back at runtime.

@@ -11,6 +11,13 @@ server {
     include /etc/nginx/includes/server_params.conf;
     include /etc/nginx/includes/proxy_params.conf;
 
+    # Homebox signs in whoever these name. Here they can only come from the
+    # client, which could claim to be anybody, so they never get through.
+    proxy_set_header X-Remote-User-Id "";
+    proxy_set_header X-Remote-User-Name "";
+    proxy_set_header X-Remote-User-Display-Name "";
+    proxy_set_header X-Remote-User-Groups "";
+
     proxy_redirect off;
 
     {{ if .ssl }}

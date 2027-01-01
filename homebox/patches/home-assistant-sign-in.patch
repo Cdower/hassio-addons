@@ -1,0 +1,600 @@
+diff --git a/backend/app/api/handlers/v1/controller.go b/backend/app/api/handlers/v1/controller.go
+index 68f9b93..36b5cc9 100644
+--- a/backend/app/api/handlers/v1/controller.go
++++ b/backend/app/api/handlers/v1/controller.go
+@@ -129,6 +129,7 @@ type (
+ 		AllowRegistration bool            `json:"allowRegistration"`
+ 		LabelPrinting     bool            `json:"labelPrinting"`
+ 		OIDC              OIDCStatus      `json:"oidc"`
++		HomeAssistant     bool            `json:"homeAssistant"`
+ 		Telemetry         TelemetryStatus `json:"telemetry"`
+ 	}
+ 
+@@ -183,6 +184,8 @@ func (ctrl *V1Controller) initOIDCProvider() {
+ //	@Router		/v1/status [GET]
+ func (ctrl *V1Controller) HandleBase(ready ReadyFunc, build Build) errchain.HandlerFunc {
+ 	return func(w http.ResponseWriter, r *http.Request) error {
++		_, homeAssistant := providers.HomeAssistantUser(r, ctrl.config.Options.HomeAssistantLogin)
++
+ 		return server.JSON(w, http.StatusOK, APISummary{
+ 			Healthy:           ready(),
+ 			Title:             "Homebox",
+@@ -198,6 +201,7 @@ func (ctrl *V1Controller) HandleBase(ready ReadyFunc, build Build) errchain.Hand
+ 				AutoRedirect: ctrl.config.OIDC.AutoRedirect,
+ 				AllowLocal:   ctrl.config.Options.AllowLocalLogin,
+ 			},
++			HomeAssistant: homeAssistant,
+ 			Telemetry: TelemetryStatus{
+ 				Enabled: ctrl.config.Otel.Enabled,
+ 			},
+diff --git a/backend/app/api/middleware.go b/backend/app/api/middleware.go
+index 9eee274..db423b9 100644
+--- a/backend/app/api/middleware.go
++++ b/backend/app/api/middleware.go
+@@ -13,6 +13,7 @@ import (
+ 
+ 	"github.com/rs/zerolog/log"
+ 	v1 "github.com/sysadminsmedia/homebox/backend/app/api/handlers/v1"
++	"github.com/sysadminsmedia/homebox/backend/app/api/providers"
+ 	"github.com/sysadminsmedia/homebox/backend/internal/core/services"
+ 	"github.com/sysadminsmedia/homebox/backend/internal/data/ent"
+ 	"github.com/sysadminsmedia/homebox/backend/internal/data/ent/authroles"
+@@ -277,6 +278,11 @@ func (a *app) mwAuthToken(next errchain.Handler) errchain.Handler {
+ 			}
+ 		}
+ 
++		if err == nil && !providers.HomeAssistantSessionValid(r, a.conf.Options.HomeAssistantLogin, usr) {
++			span.SetAttributes(attribute.String("auth.outcome", "other_home_assistant_user"))
++			return validate.NewRequestError(errors.New("valid authorization token is required"), http.StatusUnauthorized)
++		}
++
+ 		isAPIKey := false
+ 		if err != nil {
+ 			// Session-token lookup missed. API keys are only accepted via the
+diff --git a/backend/app/api/providers/home_assistant.go b/backend/app/api/providers/home_assistant.go
+new file mode 100644
+index 0000000..b49142a
+--- /dev/null
++++ b/backend/app/api/providers/home_assistant.go
+@@ -0,0 +1,85 @@
++package providers
++
++import (
++	"errors"
++	"net/http"
++	"regexp"
++	"slices"
++	"strings"
++
++	"github.com/sysadminsmedia/homebox/backend/internal/core/services"
++	"github.com/sysadminsmedia/homebox/backend/internal/data/repo"
++)
++
++// Who is asking, as the Home Assistant Supervisor puts it on every request it
++// passes on from the sidebar. It drops these headers from what the browser
++// sent, and the NGINX in front of Homebox drops them from anything that did not
++// come through the Supervisor. Homebox itself cannot tell the difference, so
++// these may only be read when HBOX_OPTIONS_HOME_ASSISTANT_LOGIN is set.
++const (
++	haHeaderID      = "X-Remote-User-Id"
++	haHeaderName    = "X-Remote-User-Name"
++	haHeaderDisplay = "X-Remote-User-Display-Name"
++	haHeaderGroups  = "X-Remote-User-Groups"
++
++	haAdminGroup = "system-admin"
++)
++
++// An ID is 32 hexadecimal digits. Insisting on it also turns down a request
++// that carries the header twice, which NGINX joins with a comma.
++var haUserID = regexp.MustCompile(`^[0-9a-f]{32}$`)
++
++// HomeAssistantProvider signs in whoever Home Assistant has signed in already.
++type HomeAssistantProvider struct {
++	service *services.UserService
++	enabled bool
++}
++
++func NewHomeAssistantProvider(service *services.UserService, enabled bool) *HomeAssistantProvider {
++	return &HomeAssistantProvider{service: service, enabled: enabled}
++}
++
++func (p *HomeAssistantProvider) Name() string {
++	return "homeassistant"
++}
++
++func (p *HomeAssistantProvider) Authenticate(_ http.ResponseWriter, r *http.Request) (services.UserAuthTokenDetail, error) {
++	ha, ok := HomeAssistantUser(r, p.enabled)
++	if !ok {
++		return services.UserAuthTokenDetail{}, errors.New("not a request from a Home Assistant user, or signing in with Home Assistant is off")
++	}
++	return p.service.LoginHomeAssistant(r.Context(), ha)
++}
++
++// HomeAssistantUser returns the Home Assistant user a request comes from.
++func HomeAssistantUser(r *http.Request, enabled bool) (services.HomeAssistantUser, bool) {
++	ids := r.Header.Values(haHeaderID)
++	if !enabled || len(ids) != 1 || !haUserID.MatchString(ids[0]) {
++		return services.HomeAssistantUser{}, false
++	}
++
++	return services.HomeAssistantUser{
++		ID:       ids[0],
++		Username: r.Header.Get(haHeaderName),
++		Name:     r.Header.Get(haHeaderDisplay),
++		IsAdmin:  slices.Contains(strings.Split(r.Header.Get(haHeaderGroups), ","), haAdminGroup),
++	}, true
++}
++
++// HomeAssistantSessionValid reports whether a session may be used for this
++// request. Sessions of ordinary accounts always may.
++//
++// Homebox's cookies belong to the whole Home Assistant address and outlive a
++// change of user there, so the session of a Home Assistant user is turned down
++// once somebody else is signed in. It is also turned down where Home Assistant
++// vouches for nobody, which is direct access and after the setting was turned
++// off, unless the account has a password and could sign in there anyway.
++func HomeAssistantSessionValid(r *http.Request, enabled bool, usr repo.UserOut) bool {
++	if !services.IsHomeAssistantUser(usr) {
++		return true
++	}
++	if ha, ok := HomeAssistantUser(r, enabled); ok {
++		return ha.ID == *usr.OidcSubject
++	}
++	return usr.PasswordHash != ""
++}
+diff --git a/backend/app/api/routes.go b/backend/app/api/routes.go
+index ecc5785..71f5348 100644
+--- a/backend/app/api/routes.go
++++ b/backend/app/api/routes.go
+@@ -102,6 +102,7 @@ func (a *app) mountRoutes(r *chi.Mux, chain *errchain.ErrChain, repos *repo.AllR
+ 
+ 		providers := []v1.AuthProvider{
+ 			providers.NewLocalProvider(a.services.User),
++			providers.NewHomeAssistantProvider(a.services.User, a.conf.Options.HomeAssistantLogin),
+ 		}
+ 
+ 		r.Post("/users/register", chain.ToHandlerFunc(v1Ctrl.HandleUserRegistration(), a.mwRegisterRateLimit))
+diff --git a/backend/internal/core/services/service_user.go b/backend/internal/core/services/service_user.go
+index 0b9d622..58e6e56 100644
+--- a/backend/internal/core/services/service_user.go
++++ b/backend/internal/core/services/service_user.go
+@@ -727,6 +727,12 @@ func (svc *UserService) ChangePassword(ctx Context, current string, new string)
+ 	}
+ 
+ 	match, _ := hasher.CheckPasswordHashCtx(spanCtx, current, usr.PasswordHash)
++	if usr.PasswordHash == "" && IsHomeAssistantUser(usr) && !IsAPIKeyAuth(spanCtx) {
++		// There is no current password to ask for yet, and the session is only
++		// good while Home Assistant says it is this person. See
++		// providers.HomeAssistantSessionValid.
++		match = true
++	}
+ 	span.SetAttributes(attribute.Bool("password.current.match", match))
+ 	if !match {
+ 		span.SetAttributes(attribute.String("change_password.outcome", "current_password_incorrect"))
+diff --git a/backend/internal/core/services/service_user_home_assistant.go b/backend/internal/core/services/service_user_home_assistant.go
+new file mode 100644
+index 0000000..2e38a3f
+--- /dev/null
++++ b/backend/internal/core/services/service_user_home_assistant.go
+@@ -0,0 +1,126 @@
++package services
++
++import (
++	"context"
++	"regexp"
++	"strings"
++	"sync"
++
++	"github.com/google/uuid"
++	"github.com/rs/zerolog/log"
++	"github.com/sysadminsmedia/homebox/backend/internal/data/ent"
++	"github.com/sysadminsmedia/homebox/backend/internal/data/repo"
++)
++
++// HomeAssistantIssuer marks an account as belonging to a Home Assistant user.
++// It sits in the column for the OIDC issuer, next to the ID of that user, and
++// is no URL, so it can never be the issuer of a real identity provider.
++const HomeAssistantIssuer = "homeassistant"
++
++// homeAssistantMu lets one person in at a time. Without it, two people opening
++// Homebox for the first time at once would each start an inventory.
++var homeAssistantMu sync.Mutex
++
++var homeAssistantMailbox = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
++
++// HomeAssistantUser is who the Supervisor says is asking.
++type HomeAssistantUser struct {
++	ID       string
++	Username string
++	Name     string
++	IsAdmin  bool
++}
++
++// IsHomeAssistantUser reports whether the account was made for somebody signed
++// in to Home Assistant.
++func IsHomeAssistantUser(usr repo.UserOut) bool {
++	return usr.OidcIssuer != nil && *usr.OidcIssuer == HomeAssistantIssuer && usr.OidcSubject != nil
++}
++
++// LoginHomeAssistant starts a session for somebody Home Assistant has already
++// signed in, and makes them an account the first time. Everybody shares one
++// inventory: the oldest one, or a new one when there is none yet.
++//
++// An existing account is only ever found by the ID of the Home Assistant user.
++// It is never looked up by email or name, which a person can choose.
++func (svc *UserService) LoginHomeAssistant(ctx context.Context, ha HomeAssistantUser) (UserAuthTokenDetail, error) {
++	if ha.ID == "" {
++		return UserAuthTokenDetail{}, ErrorInvalidLogin
++	}
++
++	homeAssistantMu.Lock()
++	defer homeAssistantMu.Unlock()
++
++	usr, err := svc.repos.Users.GetOneOIDC(ctx, HomeAssistantIssuer, ha.ID)
++	switch {
++	case ent.IsNotFound(err):
++		if usr, err = svc.registerHomeAssistantUser(ctx, ha); err != nil {
++			return UserAuthTokenDetail{}, err
++		}
++	case err != nil:
++		return UserAuthTokenDetail{}, err
++	case ha.IsAdmin:
++		// Somebody made an administrator since. Nobody is ever demoted here, as
++		// being an owner can also have been granted inside Homebox.
++		gid, _, err := svc.repos.Groups.SharedGroup(ctx)
++		if err != nil {
++			return UserAuthTokenDetail{}, err
++		}
++		if gid != uuid.Nil {
++			if err := svc.repos.Groups.PromoteMember(ctx, gid, usr.ID); err != nil {
++				return UserAuthTokenDetail{}, err
++			}
++		}
++	}
++
++	return svc.createSessionToken(ctx, usr.ID, true)
++}
++
++func (svc *UserService) registerHomeAssistantUser(ctx context.Context, ha HomeAssistantUser) (repo.UserOut, error) {
++	name := strings.TrimSpace(ha.Name)
++	if name == "" {
++		name = strings.TrimSpace(ha.Username)
++	}
++	if name == "" {
++		name = "Home Assistant user"
++	}
++	if runes := []rune(name); len(runes) > 60 {
++		name = string(runes[:60])
++	}
++
++	gid, hasOwner, err := svc.repos.Groups.SharedGroup(ctx)
++	if err != nil {
++		return repo.UserOut{}, err
++	}
++
++	email := svc.homeAssistantEmail(ctx, ha)
++	if gid == uuid.Nil {
++		log.Info().Msg("first Home Assistant user: starting the shared inventory")
++		return svc.registerOIDCUser(ctx, HomeAssistantIssuer, ha.ID, email, name)
++	}
++
++	log.Info().Msg("new Home Assistant user: joining the shared inventory")
++	return svc.repos.Users.CreateWithOIDC(ctx, repo.UserCreate{
++		Name:           name,
++		Email:          email,
++		DefaultGroupID: gid,
++		IsOwner:        ha.IsAdmin || !hasOwner,
++	}, HomeAssistantIssuer, ha.ID)
++}
++
++// homeAssistantEmail makes up the address Homebox insists on. Home Assistant
++// knows none. It is what the person signs in with if they set a password, so
++// it carries their username where that works. Nothing can be mailed to
++// ".invalid", which is reserved for this.
++func (svc *UserService) homeAssistantEmail(ctx context.Context, ha HomeAssistantUser) string {
++	const domain = "@home-assistant.invalid"
++
++	username := strings.ToLower(strings.TrimSpace(ha.Username))
++	if homeAssistantMailbox.MatchString(username) {
++		email := username + domain
++		if _, err := svc.repos.Users.GetOneEmailNoEdges(ctx, email); ent.IsNotFound(err) {
++			return email
++		}
++	}
++	return ha.ID + domain
++}
+diff --git a/backend/internal/data/repo/repo_group_shared.go b/backend/internal/data/repo/repo_group_shared.go
+new file mode 100644
+index 0000000..ee32a1b
+--- /dev/null
++++ b/backend/internal/data/repo/repo_group_shared.go
+@@ -0,0 +1,40 @@
++package repo
++
++import (
++	"context"
++
++	"github.com/google/uuid"
++	"github.com/sysadminsmedia/homebox/backend/internal/data/ent"
++	"github.com/sysadminsmedia/homebox/backend/internal/data/ent/group"
++	"github.com/sysadminsmedia/homebox/backend/internal/data/ent/usergroup"
++)
++
++// SharedGroup finds the group that people coming from Home Assistant share:
++// the oldest one that still has a member. It returns uuid.Nil if there is none,
++// and whether anybody owns it.
++func (r *GroupRepository) SharedGroup(ctx context.Context) (uuid.UUID, bool, error) {
++	id, err := r.db.Group.Query().
++		Where(group.HasUsers()).
++		Order(ent.Asc(group.FieldCreatedAt), ent.Asc(group.FieldID)).
++		FirstID(ctx)
++	if ent.IsNotFound(err) {
++		return uuid.Nil, false, nil
++	}
++	if err != nil {
++		return uuid.Nil, false, err
++	}
++
++	hasOwner, err := r.db.UserGroup.Query().
++		Where(usergroup.GroupID(id), usergroup.RoleEQ(usergroup.RoleOwner)).
++		Exist(ctx)
++	return id, hasOwner, err
++}
++
++// PromoteMember makes an existing member an owner. Somebody who is not a
++// member, for example because an owner removed them, stays out.
++func (r *GroupRepository) PromoteMember(ctx context.Context, groupID, userID uuid.UUID) error {
++	return r.db.UserGroup.Update().
++		Where(usergroup.GroupID(groupID), usergroup.UserID(userID), usergroup.RoleEQ(usergroup.RoleUser)).
++		SetRole(usergroup.RoleOwner).
++		Exec(ctx)
++}
+diff --git a/backend/internal/sys/config/conf.go b/backend/internal/sys/config/conf.go
+index 6c55d89..918404f 100644
+--- a/backend/internal/sys/config/conf.go
++++ b/backend/internal/sys/config/conf.go
+@@ -143,6 +143,9 @@ type Options struct {
+ 	AllowAnalytics       bool   `yaml:"allow_analytics"         conf:"default:false"`
+ 	AllowLocalLogin      bool   `yaml:"allow_local_login"       conf:"default:true"`
+ 	TrustProxy           bool   `yaml:"trust_proxy"             conf:"default:false"`
++	// HomeAssistantLogin signs in whoever the X-Remote-User-* headers name. Only
++	// set it behind a proxy that removes them from what clients send.
++	HomeAssistantLogin bool `yaml:"home_assistant_login" conf:"default:false"`
+ }
+ 
+ type Thumbnail struct {
+diff --git a/frontend/composables/use-auth-context.ts b/frontend/composables/use-auth-context.ts
+index e482860..3a553b7 100644
+--- a/frontend/composables/use-auth-context.ts
++++ b/frontend/composables/use-auth-context.ts
+@@ -2,6 +2,7 @@ import type { CookieRef } from "nuxt/app";
+ import type { PublicApi } from "~~/lib/api/public";
+ import type { UserOut } from "~~/lib/api/types/data-contracts";
+ import type { UserClient } from "~~/lib/api/user";
++import { clearSignedOut, markSignedOut } from "~~/lib/signed-out";
+ 
+ export interface IAuthContext {
+   get token(): boolean | null;
+@@ -31,6 +32,11 @@ export interface IAuthContext {
+    * Logs in the user and sets the authorization context via cookies
+    */
+   login(api: PublicApi, email: string, password: string, stayLoggedIn: boolean): ReturnType<PublicApi["login"]>;
++
++  /**
++   * Logs in as the Home Assistant user who opened Homebox from the sidebar
++   */
++  loginHomeAssistant(api: PublicApi): ReturnType<PublicApi["login"]>;
+ }
+ 
+ class AuthContext implements IAuthContext {
+@@ -84,9 +90,16 @@ class AuthContext implements IAuthContext {
+   }
+ 
+   async login(api: PublicApi, email: string, password: string, stayLoggedIn: boolean) {
+-    const r = await api.login(email, password, stayLoggedIn);
++    return this.startSession(await api.login(email, password, stayLoggedIn));
++  }
++
++  async loginHomeAssistant(api: PublicApi) {
++    return this.startSession(await api.loginHomeAssistant());
++  }
+ 
++  private startSession(r: Awaited<ReturnType<PublicApi["login"]>>) {
+     if (!r.error) {
++      clearSignedOut();
+       const expiresAt = new Date(r.data.expiresAt);
+       this._token = useCookie(AuthContext.cookieTokenKey);
+       this._attachmentToken = useCookie(AuthContext.cookieAttachmentTokenKey, {
+@@ -99,6 +112,7 @@ class AuthContext implements IAuthContext {
+   }
+ 
+   async logout(api: UserClient) {
++    markSignedOut();
+     const r = await api.user.logout();
+ 
+     if (!r.error) {
+diff --git a/frontend/lib/api/public.ts b/frontend/lib/api/public.ts
+index 9124d2a..dc2eec5 100644
+--- a/frontend/lib/api/public.ts
++++ b/frontend/lib/api/public.ts
+@@ -17,7 +17,8 @@ export type StatusResult = {
+ 
+ export class PublicApi extends BaseAPI {
+   public status() {
+-    return this.http.get<APISummary>({ url: route("/status") });
++    // Set when Homebox was opened from the Home Assistant sidebar.
++    return this.http.get<APISummary & { homeAssistant?: boolean }>({ url: route("/status") });
+   }
+ 
+   public login(username: string, password: string, stayLoggedIn = false) {
+@@ -31,6 +32,13 @@ export class PublicApi extends BaseAPI {
+     });
+   }
+ 
++  public loginHomeAssistant() {
++    return this.http.post<object, TokenResponse>({
++      url: route("/users/login", { provider: "homeassistant" }),
++      body: {},
++    });
++  }
++
+   public register(body: UserRegistration) {
+     return this.http.post<UserRegistration, TokenResponse>({ url: route("/users/register"), body });
+   }
+diff --git a/frontend/lib/signed-out.ts b/frontend/lib/signed-out.ts
+new file mode 100644
+index 0000000..8c272df
+--- /dev/null
++++ b/frontend/lib/signed-out.ts
+@@ -0,0 +1,16 @@
++// In the Home Assistant sidebar the login page signs people in by itself. It
++// must not do that to somebody who has just signed out, or they could never
++// reach the login form to use another account. Remembered for the browser tab.
++const key = "hb.auth.signed_out";
++
++export function markSignedOut() {
++  sessionStorage.setItem(key, "true");
++}
++
++export function clearSignedOut() {
++  sessionStorage.removeItem(key);
++}
++
++export function hasSignedOut(): boolean {
++  return sessionStorage.getItem(key) === "true";
++}
+diff --git a/frontend/locales/en.json b/frontend/locales/en.json
+index 0b4c387..6bc5298 100644
+--- a/frontend/locales/en.json
++++ b/frontend/locales/en.json
+@@ -519,6 +519,7 @@
+         "forgot_password_title": "Reset your password",
+         "joining_group": "You're Joining an Existing Group!",
+         "login": "Login",
++        "login_home_assistant": "Continue with Home Assistant",
+         "or": "or",
+         "register": "Register",
+         "remember_me": "Remember Me",
+@@ -534,6 +535,7 @@
+         "tagline": "Track, Organize, and Manage your Things.",
+         "title": "Organize and Tag Your Stuff",
+         "toast": {
++            "home_assistant_failed": "Home Assistant could not sign you in",
+             "invalid_email": "Invalid email address",
+             "invalid_email_password": "Invalid email or password",
+             "login_success": "Logged in successfully",
+@@ -820,6 +822,7 @@
+         "change_password": "Change Password",
+         "currency_format": "Currency Format",
+         "current_password": "Current Password",
++        "current_password_home_assistant": "Leave empty if you have not set one",
+         "delete_account": "Delete Account",
+         "delete_account_confirm": "Are you sure you want to delete your account? If you are the last member in your group all your data will be deleted. This action cannot be undone.",
+         "delete_account_sub": "Delete your account and all its associated data. This can not be undone.",
+diff --git a/frontend/pages/index.vue b/frontend/pages/index.vue
+index ced9d0b..466942e 100644
+--- a/frontend/pages/index.vue
++++ b/frontend/pages/index.vue
+@@ -21,6 +21,7 @@
+   import FormCheckbox from "~/components/Form/Checkbox.vue";
+   import PasswordScore from "~/components/global/PasswordScore.vue";
+   import { PASSWORD_MIN_LENGTH, PASSWORD_RULES } from "~/lib/passwords";
++  import { hasSignedOut } from "~~/lib/signed-out";
+ 
+   const { t } = useI18n();
+ 
+@@ -78,6 +79,11 @@
+     if (status?.oidc?.enabled && status?.oidc?.autoRedirect && !oidcError.value && !shownErrorMessage.value) {
+       loginWithOIDC();
+     }
++
++    // Opened from the Home Assistant sidebar, by somebody signed in there.
++    if (status?.homeAssistant && !hasSignedOut()) {
++      loginWithHomeAssistant();
++    }
+   });
+ 
+   const isEvilAccentTheme = useIsThemeInList([
+@@ -220,6 +226,22 @@
+     window.location.href = `${getSubPath()}/api/v1/users/login/oidc`;
+   }
+ 
++  async function loginWithHomeAssistant() {
++    loading.value = true;
++    const { error } = await ctx.loginHomeAssistant(api);
++    loading.value = false;
++
++    if (error) {
++      toast.error(t("index.toast.home_assistant_failed"));
++      return;
++    }
++
++    // An invitation is accepted on the home page, once there is an account.
++    const token = groupToken.value;
++    navigateTo(token ? { path: "/home", query: { token } } : redirectTo.value || "/home");
++    redirectTo.value = null;
++  }
++
+   const [registerForm, toggleLogin] = useToggle();
+ </script>
+ 
+@@ -442,6 +464,18 @@
+                   >
+                     {{ status.oidc.buttonText || "Sign in with OIDC" }}
+                   </Button>
++
++                  <Button
++                    v-if="status?.homeAssistant"
++                    type="button"
++                    variant="outline"
++                    class="w-full"
++                    data-testid="home-assistant-login-button"
++                    :disabled="loading"
++                    @click="loginWithHomeAssistant"
++                  >
++                    {{ $t("index.login_home_assistant") }}
++                  </Button>
+                 </CardFooter>
+               </Card>
+             </form>
+diff --git a/frontend/pages/profile.vue b/frontend/pages/profile.vue
+index dc9080f..623fdd5 100644
+--- a/frontend/pages/profile.vue
++++ b/frontend/pages/profile.vue
+@@ -26,6 +26,7 @@
+   import PasswordScore from "~/components/global/PasswordScore.vue";
+   import { PASSWORD_MIN_LENGTH, PASSWORD_RULES } from "~/lib/passwords";
+   import type { APIKeyOut } from "~~/lib/api/types/data-contracts";
++  import { markSignedOut } from "~~/lib/signed-out";
+ 
+   const { t } = useI18n();
+ 
+@@ -51,6 +52,9 @@
+ 
+   const auth = useAuthContext();
+ 
++  // Accounts made by Home Assistant start without a password to ask for.
++  const isHomeAssistantUser = computed(() => auth.user?.oidcIssuer === "homeassistant");
++
+   const details = computed(() => {
+     return [
+       {
+@@ -126,6 +130,7 @@
+     // Every session token was revoked server-side, including this one, so clear
+     // the local session and send the user back to the login flow.
+     toast.success(t("profile.toast.logout_all_success"));
++    markSignedOut();
+     auth.invalidateSession();
+     navigateTo("/");
+   }
+@@ -321,8 +326,8 @@
+             :label="$t('profile.current_password')"
+             name="current-password"
+             autocomplete="current-password"
+-            placeholder=""
+-            :required="true"
++            :placeholder="isHomeAssistantUser ? $t('profile.current_password_home_assistant') : ''"
++            :required="!isHomeAssistantUser"
+             class="mb-2"
+           />
+           <FormPassword

@@ -58,6 +58,11 @@ if bashio::config.has_value 'base_url'; then
     export HBOX_OPTIONS_HOSTNAME
 fi
 
+# Signs in whoever Home Assistant says is at the sidebar. The NGINX in front is
+# what makes that safe to believe: see the headers in its two templates.
+HBOX_OPTIONS_HOME_ASSISTANT_LOGIN=$(bashio::config 'home_assistant_sign_in' 'true')
+export HBOX_OPTIONS_HOME_ASSISTANT_LOGIN
+
 HBOX_OPTIONS_ALLOW_REGISTRATION=$(bashio::config 'allow_registration' 'true')
 export HBOX_OPTIONS_ALLOW_REGISTRATION
 

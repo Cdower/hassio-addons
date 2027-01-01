@@ -21,6 +21,16 @@ server {
     real_ip_header X-Forwarded-For;
     real_ip_recursive on;
 
+    # Who Home Assistant has signed in, as told by the Supervisor, which drops
+    # these headers from what the browser sent. Homebox signs that person in, so
+    # this is the one place they may get through; the direct server blanks them.
+    # A header that came twice arrives joined by a comma, and Homebox turns that
+    # down.
+    proxy_set_header X-Remote-User-Id $http_x_remote_user_id;
+    proxy_set_header X-Remote-User-Name $http_x_remote_user_name;
+    proxy_set_header X-Remote-User-Display-Name $http_x_remote_user_display_name;
+    proxy_set_header X-Remote-User-Groups $http_x_remote_user_groups;
+
     # Home Assistant compresses for the browser, and would unpack this first.
     gzip off;
 

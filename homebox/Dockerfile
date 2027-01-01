@@ -32,6 +32,9 @@ WORKDIR /usr/src/homebox
 # adds the plugin that reads it back and moves the whole API onto it; the
 # second fixes the addresses the browser resolves itself, where no plugin can
 # reach.
+#
+# The third is this add-on's own: it signs in whoever Home Assistant has signed
+# in already. It changes the backend as well as the frontend.
 COPY patches /patches
 
 # pnpm is installed at the version Homebox's own package.json names, so it
@@ -45,6 +48,7 @@ RUN \
     \
     && patch -p1 < /patches/ingress-base-path.patch \
     && patch -p1 < /patches/ingress-absolute-urls.patch \
+    && patch -p1 < /patches/home-assistant-sign-in.patch \
     \
     && cd /usr/src/homebox/frontend \
     && npm install --global "$(node --print 'require("./package.json").packageManager')" \

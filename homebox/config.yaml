@@ -9,6 +9,8 @@ ingress: true
 ingress_port: 1337
 ingress_stream: true
 panel_icon: mdi:package-variant-closed
+# Everybody in the house gets the sidebar panel, not just administrators.
+panel_admin: false
 init: false
 arch:
   - aarch64
@@ -24,6 +26,7 @@ ports_description:
   7745/tcp: Web interface & API (not required for Ingress)
 image: ghcr.io/cdower/{arch}-hassio-addon-homebox
 options:
+  home_assistant_sign_in: true
   allow_registration: true
   auto_increment_asset_id: true
   max_upload_size: 10
@@ -33,6 +36,7 @@ options:
 schema:
   log_level: list(trace|debug|info|notice|warning|error|fatal)?
   base_url: url?
+  home_assistant_sign_in: bool
   allow_registration: bool
   auto_increment_asset_id: bool
   max_upload_size: int(1,)

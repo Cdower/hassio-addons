@@ -229,6 +229,10 @@ No workflow moves these yet. Homebox's releases are at
    apply, look at how [the add-on this one was copied from][app-homebox]
    changed it. New places where Homebox builds an address from the site root
    do not fail anything: after a minor release, click through the sidebar.
+   `home-assistant-sign-in.patch` is this repository's own, so nobody else
+   updates it. It decides who gets in: when it needs changing, read what
+   Homebox changed in `mwAuthToken` and in `LoginOIDC` first. On amd64 CI also
+   tries it in a browser (`homebox/tests/sidebar.mjs`).
 3. Add a line under `## [Unreleased]` in `homebox/CHANGELOG.md`.
 
 The add-on's base image, `ghcr.io/hassio-addons/base`, is named in

@@ -10,8 +10,8 @@ worth now, and it is built for a household rather than for a warehouse. Items
 get photos, receipts, manuals, warranty dates and maintenance logs, and it
 prints QR code labels for the boxes they live in.
 
-It opens in the Home Assistant sidebar, behind your Home Assistant login, and
-keeps its network port closed unless you open it.
+It opens in the Home Assistant sidebar, where everybody in the house is signed in
+with their Home Assistant login and shares one inventory. It keeps its network port closed unless you open it.
 
 ## Where this comes from
 
@@ -20,6 +20,8 @@ Community Apps by [Franck Nijhof][frenck], taken from
 [commit `ea0e0a5`][commit] of December 31, 2026. The patches that
 make Homebox work in the sidebar are unchanged from there. What differs:
 
+- People are signed in as their Home Assistant user, which an option turns off,
+  and everybody gets the sidebar panel instead of only administrators.
 - In the sidebar, failed logins are limited per person. In the original
   everybody shares one limit, so one person's wrong passwords lock out the
   rest.
@@ -41,7 +43,8 @@ The two are separate add-ons to Home Assistant, each with its own data. See
 1. Add this repository to Home Assistant (Settings → Add-ons → Add-on Store →
    ⋮ → Repositories).
 2. Install **Homebox**, start it, and check the log.
-3. Open the web UI, register your account, then turn `allow_registration` off.
+3. Open the web UI from the sidebar. It signs you in, so you can turn
+   `allow_registration` off.
 
 Full configuration reference: [DOCS.md](DOCS.md).
 
