@@ -166,4 +166,6 @@ id = "end-of-file-fixer"
 
 [[repos.hooks]]
 id = "trailing-whitespace"
+# A blank context line in a patch is a single space.
+exclude = '\.patch$'
 args = ["--markdown-linebreak-ext=md"]

@@ -36,6 +36,7 @@ on:
         options:
           - acpro-thermostat
           - calibre-web-automated
+          - homebox
       version:
         description: Version override (defaults to the add-on's config.yaml version)
         required: false

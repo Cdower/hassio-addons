@@ -9,10 +9,11 @@ release only. Fixes ship in a new release; older versions are not patched.
 | --- | --- |
 | Calibre-Web Automated add-on | Latest release |
 | AC Pro Thermostat add-on | Latest release |
+| Homebox add-on | Latest release |
 | Tempur-Pedic Sleeptracker integration | Latest commit on `main` |
 
 A problem in something an add-on only packages (Calibre-Web NextGen,
-Tailscale, a Python library) is best reported to that project. Report it here
+Homebox, Tailscale, a Python library) is best reported to that project. Report it here
 as well if the add-on's own configuration or scripts make it worse, or if the
 add-on needs to pick up a fixed version.
 

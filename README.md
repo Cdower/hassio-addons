@@ -18,6 +18,7 @@ https://github.com/Cdower/hassio-addons
 | ------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | **AC Pro Thermostat**     | Local control of the AC Pro X/XB-Series smart communicating touchscreen control | [README](acpro-thermostat/README.md) · [DOCS](acpro-thermostat/DOCS.md)           |
 | **Calibre-Web Automated** | Self-hosted ebook library with automatic ingest, conversion, and metadata       | [README](calibre-web-automated/README.md) · [DOCS](calibre-web-automated/DOCS.md) |
+| **Homebox**               | Inventory and organization system for the things in your home                    | [README](homebox/README.md) · [DOCS](homebox/DOCS.md)                             |
 
 ## Integrations
 
@@ -53,7 +54,7 @@ Open an issue at <https://github.com/Cdower/hassio-addons/issues>.
 
 ## License
 
-MIT — see [LICENSE.md](LICENSE.md). Bundled upstream applications retain their own licenses (Calibre-Web Automated is GPL-3.0).
+MIT — see [LICENSE.md](LICENSE.md). Bundled upstream applications retain their own licenses (Calibre-Web Automated is GPL-3.0, Homebox is AGPL-3.0). The Homebox add-on started as a copy of the Home Assistant Community Apps one and keeps its copyright notice in [homebox/LICENSE.md](homebox/LICENSE.md).
 
 [add-repo-shield]: https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg
 [add-repo-url]: https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FCdower%2Fhassio-addons

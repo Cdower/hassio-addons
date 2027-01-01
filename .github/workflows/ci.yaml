@@ -198,20 +198,22 @@ jobs:
       - name: Run add-on tests
         run: |
           shopt -s nullglob
-          suites=(*/tests)
-          if [[ ${#suites[@]} -eq 0 ]]; then
+          # An add-on without Python of its own has only a smoke test, which the
+          # build job runs on the image.
+          projects=(*/pyproject.toml)
+          if [[ ${#projects[@]} -eq 0 ]]; then
             echo "::error::No add-on test suites found"
             exit 1
           fi
-          for suite in "${suites[@]}"; do
-            addon="${suite%/tests}"
+          for project in "${projects[@]}"; do
+            addon="${project%/pyproject.toml}"
             echo "::group::${addon}"
             # uv.lock's runtime dependencies plus the add-on's `test` group
             # (pytest and whatever the base image ships that the tests need),
             # in the add-on's own virtual environment. --locked fails if
             # uv.lock has fallen behind pyproject.toml.
             uv run --project "${addon}" --locked --group test \
-              pytest "${suite}" -v
+              pytest "${addon}/tests" -v
             echo "::endgroup::"
           done
       - name: Run custom integration tests
@@ -313,6 +315,19 @@ jobs:
           IMAGE: ci/${{ matrix.addon }}:${{ matrix.architecture }}
         run: |
           "${SCRIPT}" "${IMAGE}"
+      - name: Run the add-on's smoke test on the image
+        # An add-on can ship a script that starts its image and checks that it
+        # works (see homebox/tests/smoke.sh).
+        env:
+          ADDON: ${{ matrix.addon }}
+          IMAGE: ci/${{ matrix.addon }}:${{ matrix.architecture }}
+        run: |
+          script="./${ADDON}/tests/smoke.sh"
+          if [[ ! -x "${script}" ]]; then
+            echo "${ADDON} ships no smoke test"
+            exit 0
+          fi
+          "${script}" "${IMAGE}"
       - name: Check the test pins against the image
         # An add-on whose `test` dependency group mirrors packages its base
         # image ships names that image's Python in a `# image-python:` line of
@@ -326,7 +341,10 @@ jobs:
           IMAGE: ci/${{ matrix.addon }}:${{ matrix.architecture }}
         run: |
           set -euo pipefail
-          python=$(sed -n 's/^# image-python: *//p' "${ADDON}/pyproject.toml")
+          python=""
+          if [[ -f "${ADDON}/pyproject.toml" ]]; then
+            python=$(sed -n 's/^# image-python: *//p' "${ADDON}/pyproject.toml")
+          fi
           if [[ -z "${python}" ]]; then
             echo "${ADDON} mirrors no image packages in its test group"
             exit 0
