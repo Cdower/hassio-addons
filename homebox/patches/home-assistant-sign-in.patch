@@ -28,27 +28,49 @@ index 68f9b93..36b5cc9 100644
  				Enabled: ctrl.config.Otel.Enabled,
  			},
 diff --git a/backend/app/api/handlers/v1/v1_ctrl_group.go b/backend/app/api/handlers/v1/v1_ctrl_group.go
-index 116f324..eb56f63 100644
+index 116f324..6d2c2bd 100644
 --- a/backend/app/api/handlers/v1/v1_ctrl_group.go
 +++ b/backend/app/api/handlers/v1/v1_ctrl_group.go
-@@ -173,6 +173,17 @@ func (ctrl *V1Controller) HandleGroupDelete() errchain.HandlerFunc {
+@@ -173,6 +173,10 @@ func (ctrl *V1Controller) HandleGroupDelete() errchain.HandlerFunc {
  			return nil, validate.NewRequestError(errors.New("cannot delete the only group you are a member of"), http.StatusBadRequest)
  		}
  
-+		// Safeguard: people coming from Home Assistant join this one
-+		if ctrl.config.Options.HomeAssistantLogin {
-+			sharedID, _, err := ctrl.repo.Groups.SharedGroup(auth)
-+			if err != nil {
-+				return nil, err
-+			}
-+			if auth.GID == sharedID {
-+				return nil, validate.NewRequestError(errors.New("cannot delete the group shared by Home Assistant users"), http.StatusBadRequest)
-+			}
++		if err := ctrl.keepSharedGroup(auth); err != nil {
++			return nil, err
 +		}
 +
  		// If the group being deleted is the user's default group, reassign to another group
  		if currentUser.DefaultGroupID == auth.GID {
  			// Find another group the user is a member of
+diff --git a/backend/app/api/handlers/v1/v1_ctrl_group_home_assistant.go b/backend/app/api/handlers/v1/v1_ctrl_group_home_assistant.go
+new file mode 100644
+index 0000000..51d831a
+--- /dev/null
++++ b/backend/app/api/handlers/v1/v1_ctrl_group_home_assistant.go
+@@ -0,0 +1,23 @@
++package v1
++
++import (
++	"errors"
++	"net/http"
++
++	"github.com/sysadminsmedia/homebox/backend/internal/core/services"
++	"github.com/sysadminsmedia/homebox/backend/internal/sys/validate"
++)
++
++// keepSharedGroup refuses to delete the group that people coming from Home
++// Assistant share. The next oldest would take its place, which can be somebody's
++// private one.
++func (ctrl *V1Controller) keepSharedGroup(ctx services.Context) error {
++	if !ctrl.config.Options.HomeAssistantLogin {
++		return nil
++	}
++	shared, err := ctrl.repo.Groups.SharedGroup(ctx)
++	if err == nil && ctx.GID == shared {
++		err = validate.NewRequestError(errors.New("cannot delete the group shared by Home Assistant users"), http.StatusBadRequest)
++	}
++	return err
++}
 diff --git a/backend/app/api/middleware.go b/backend/app/api/middleware.go
 index 9eee274..003db6a 100644
 --- a/backend/app/api/middleware.go
@@ -75,10 +97,10 @@ index 9eee274..003db6a 100644
  			// Session-token lookup missed. API keys are only accepted via the
 diff --git a/backend/app/api/providers/home_assistant.go b/backend/app/api/providers/home_assistant.go
 new file mode 100644
-index 0000000..6dd5473
+index 0000000..d52cec7
 --- /dev/null
 +++ b/backend/app/api/providers/home_assistant.go
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,89 @@
 +package providers
 +
 +import (
@@ -92,11 +114,8 @@ index 0000000..6dd5473
 +	"github.com/sysadminsmedia/homebox/backend/internal/data/repo"
 +)
 +
-+// Who is asking, as the Home Assistant Supervisor puts it on every request it
-+// passes on from the sidebar. It drops these headers from what the browser
-+// sent, and the NGINX in front of Homebox drops them from anything that did not
-+// come through the Supervisor. Homebox itself cannot tell the difference, so
-+// these may only be read when HBOX_OPTIONS_HOME_ASSISTANT_LOGIN is set.
++// Who is asking, as the Home Assistant Supervisor puts it on every request from
++// the sidebar. Only to be believed with the option HomeAssistantLogin.
 +const (
 +	haHeaderID      = "X-Remote-User-Id"
 +	haHeaderName    = "X-Remote-User-Name"
@@ -106,8 +125,6 @@ index 0000000..6dd5473
 +	haAdminGroup = "system-admin"
 +)
 +
-+// An ID is 32 hexadecimal digits. Insisting on it also turns down a request
-+// that carries the header twice, which NGINX joins with a comma.
 +var haUserID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 +
 +// HomeAssistantProvider signs in whoever Home Assistant has signed in already.
@@ -132,7 +149,8 @@ index 0000000..6dd5473
 +	return p.service.LoginHomeAssistant(r.Context(), ha)
 +}
 +
-+// HomeAssistantUser returns the Home Assistant user a request comes from.
++// HomeAssistantUser returns the Home Assistant user a request comes from. More
++// than one ID means that the client sent one of them, so it believes neither.
 +func HomeAssistantUser(r *http.Request, enabled bool) (services.HomeAssistantUser, bool) {
 +	ids := r.Header.Values(haHeaderID)
 +	if !enabled || len(ids) != 1 || !haUserID.MatchString(ids[0]) {
@@ -185,7 +203,7 @@ index ecc5785..71f5348 100644
  
  		r.Post("/users/register", chain.ToHandlerFunc(v1Ctrl.HandleUserRegistration(), a.mwRegisterRateLimit))
 diff --git a/backend/internal/core/services/service_user.go b/backend/internal/core/services/service_user.go
-index 0b9d622..4a9bf23 100644
+index 0b9d622..1a6862c 100644
 --- a/backend/internal/core/services/service_user.go
 +++ b/backend/internal/core/services/service_user.go
 @@ -321,7 +321,7 @@ func (svc *UserService) createSessionToken(ctx context.Context, userID uuid.UUID
@@ -216,28 +234,26 @@ index 0b9d622..4a9bf23 100644
  	out, err := svc.createSessionToken(ctx, dbToken.ID, false)
  	if err != nil {
  		recordServiceSpanError(span, err)
-@@ -727,6 +730,12 @@ func (svc *UserService) ChangePassword(ctx Context, current string, new string)
+@@ -727,6 +730,9 @@ func (svc *UserService) ChangePassword(ctx Context, current string, new string)
  	}
  
  	match, _ := hasher.CheckPasswordHashCtx(spanCtx, current, usr.PasswordHash)
-+	if usr.PasswordHash == "" && IsHomeAssistantUser(usr) && !IsAPIKeyAuth(spanCtx) {
-+		// There is no current password to ask for yet, and the session is only
-+		// good while Home Assistant says it is this person. See
-+		// providers.HomeAssistantSessionValid.
-+		match = true
++	if usr.PasswordHash == "" && IsHomeAssistantSession(UseTokenCtx(spanCtx)) {
++		match = true // no password to ask for yet, and Home Assistant vouches for them
 +	}
  	span.SetAttributes(attribute.Bool("password.current.match", match))
  	if !match {
  		span.SetAttributes(attribute.String("change_password.outcome", "current_password_incorrect"))
 diff --git a/backend/internal/core/services/service_user_home_assistant.go b/backend/internal/core/services/service_user_home_assistant.go
 new file mode 100644
-index 0000000..80041e8
+index 0000000..3a6ec2e
 --- /dev/null
 +++ b/backend/internal/core/services/service_user_home_assistant.go
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,142 @@
 +package services
 +
 +import (
++	"cmp"
 +	"context"
 +	"errors"
 +	"regexp"
@@ -246,6 +262,7 @@ index 0000000..80041e8
 +
 +	"github.com/google/uuid"
 +	"github.com/rs/zerolog/log"
++	"github.com/samber/lo"
 +	"github.com/sysadminsmedia/homebox/backend/internal/data/ent"
 +	"github.com/sysadminsmedia/homebox/backend/internal/data/repo"
 +	"github.com/sysadminsmedia/homebox/backend/pkgs/hasher"
@@ -283,10 +300,6 @@ index 0000000..80041e8
 +// An existing account is only ever found by the ID of the Home Assistant user.
 +// It is never looked up by email or name, which a person can choose.
 +func (svc *UserService) LoginHomeAssistant(ctx context.Context, ha HomeAssistantUser) (UserAuthTokenDetail, error) {
-+	if ha.ID == "" {
-+		return UserAuthTokenDetail{}, ErrorInvalidLogin
-+	}
-+
 +	homeAssistantMu.Lock()
 +	defer homeAssistantMu.Unlock()
 +
@@ -304,14 +317,12 @@ index 0000000..80041e8
 +	case ha.IsAdmin:
 +		// Somebody made an administrator since. Nobody is ever demoted here, as
 +		// being an owner can also have been granted inside Homebox.
-+		gid, _, err := svc.repos.Groups.SharedGroup(ctx)
++		gid, err := svc.repos.Groups.SharedGroup(ctx)
 +		if err != nil {
 +			return UserAuthTokenDetail{}, err
 +		}
-+		if gid != uuid.Nil {
-+			if err := svc.repos.Groups.PromoteMember(ctx, gid, usr.ID); err != nil {
-+				return UserAuthTokenDetail{}, err
-+			}
++		if err := svc.repos.Groups.PromoteMember(ctx, gid, usr.ID); err != nil {
++			return UserAuthTokenDetail{}, err
 +		}
 +	}
 +
@@ -345,18 +356,10 @@ index 0000000..80041e8
 +}
 +
 +func (svc *UserService) registerHomeAssistantUser(ctx context.Context, ha HomeAssistantUser) (repo.UserOut, error) {
-+	name := strings.TrimSpace(ha.Name)
-+	if name == "" {
-+		name = strings.TrimSpace(ha.Username)
-+	}
-+	if name == "" {
-+		name = "Home Assistant user"
-+	}
-+	if runes := []rune(name); len(runes) > 60 {
-+		name = string(runes[:60])
-+	}
++	name := cmp.Or(strings.TrimSpace(ha.Name), strings.TrimSpace(ha.Username), "Home Assistant user")
++	name = lo.Substring(name, 0, 60)
 +
-+	gid, hasOwner, err := svc.repos.Groups.SharedGroup(ctx)
++	gid, err := svc.repos.Groups.SharedGroup(ctx)
 +	if err != nil {
 +		return repo.UserOut{}, err
 +	}
@@ -372,7 +375,7 @@ index 0000000..80041e8
 +		Name:           name,
 +		Email:          email,
 +		DefaultGroupID: gid,
-+		IsOwner:        ha.IsAdmin || !hasOwner,
++		IsOwner:        ha.IsAdmin,
 +	}, HomeAssistantIssuer, ha.ID)
 +}
 +
@@ -384,20 +387,17 @@ index 0000000..80041e8
 +	const domain = "@home-assistant.invalid"
 +
 +	username := strings.ToLower(strings.TrimSpace(ha.Username))
-+	if homeAssistantMailbox.MatchString(username) {
-+		email := username + domain
-+		if _, err := svc.repos.Users.GetOneEmailNoEdges(ctx, email); ent.IsNotFound(err) {
-+			return email
-+		}
++	if homeAssistantMailbox.MatchString(username) && !svc.ExistsByEmail(ctx, username+domain) {
++		return username + domain
 +	}
 +	return ha.ID + domain
 +}
 diff --git a/backend/internal/data/repo/repo_group_shared.go b/backend/internal/data/repo/repo_group_shared.go
 new file mode 100644
-index 0000000..99f0ed7
+index 0000000..a1cb5cf
 --- /dev/null
 +++ b/backend/internal/data/repo/repo_group_shared.go
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,31 @@
 +package repo
 +
 +import (
@@ -410,25 +410,15 @@ index 0000000..99f0ed7
 +)
 +
 +// SharedGroup finds the group that people coming from Home Assistant share: the
-+// oldest one. It returns uuid.Nil if there is none, and whether anybody owns it.
-+//
-+// HandleGroupDelete keeps it from being deleted, as the next oldest would take
-+// its place, and that can be somebody's private one.
-+func (r *GroupRepository) SharedGroup(ctx context.Context) (uuid.UUID, bool, error) {
++// oldest one, or uuid.Nil if there is none.
++func (r *GroupRepository) SharedGroup(ctx context.Context) (uuid.UUID, error) {
 +	id, err := r.db.Group.Query().
 +		Order(ent.Asc(group.FieldCreatedAt), ent.Asc(group.FieldID)).
 +		FirstID(ctx)
 +	if ent.IsNotFound(err) {
-+		return uuid.Nil, false, nil
++		return uuid.Nil, nil
 +	}
-+	if err != nil {
-+		return uuid.Nil, false, err
-+	}
-+
-+	hasOwner, err := r.db.UserGroup.Query().
-+		Where(usergroup.GroupID(id), usergroup.RoleEQ(usergroup.RoleOwner)).
-+		Exist(ctx)
-+	return id, hasOwner, err
++	return id, err
 +}
 +
 +// PromoteMember makes an existing member an owner. Somebody who is not a
@@ -440,24 +430,19 @@ index 0000000..99f0ed7
 +		Exec(ctx)
 +}
 diff --git a/backend/internal/data/repo/repo_users.go b/backend/internal/data/repo/repo_users.go
-index b1c3ea4..8d45df3 100644
+index b1c3ea4..b47b40b 100644
 --- a/backend/internal/data/repo/repo_users.go
 +++ b/backend/internal/data/repo/repo_users.go
-@@ -322,7 +322,13 @@ func (r *UserRepository) UpdateDefaultGroup(ctx context.Context, id uuid.UUID, g
+@@ -322,6 +322,9 @@ func (r *UserRepository) UpdateDefaultGroup(ctx context.Context, id uuid.UUID, g
  		))
  	defer span.End()
  
--	err := r.db.User.UpdateOneID(id).SetDefaultGroupID(groupID).Exec(ctx)
-+	q := r.db.User.UpdateOneID(id)
-+	if groupID == uuid.Nil {
-+		q.ClearDefaultGroupID() // no group has this ID, so setting it fails
-+	} else {
-+		q.SetDefaultGroupID(groupID)
++	if groupID == uuid.Nil { // no group has this ID, so setting it fails
++		return r.db.User.UpdateOneID(id).ClearDefaultGroupID().Exec(ctx)
 +	}
-+	err := q.Exec(ctx)
+ 	err := r.db.User.UpdateOneID(id).SetDefaultGroupID(groupID).Exec(ctx)
  	recordSpanError(span, err)
  	return err
- }
 diff --git a/backend/internal/sys/config/conf.go b/backend/internal/sys/config/conf.go
 index 6c55d89..918404f 100644
 --- a/backend/internal/sys/config/conf.go
@@ -472,106 +457,132 @@ index 6c55d89..918404f 100644
  }
  
  type Thumbnail struct {
+diff --git a/frontend/components/App/HomeAssistantLogin.vue b/frontend/components/App/HomeAssistantLogin.vue
+new file mode 100644
+index 0000000..9516e9a
+--- /dev/null
++++ b/frontend/components/App/HomeAssistantLogin.vue
+@@ -0,0 +1,43 @@
++<script setup lang="ts">
++  // Signs in whoever opened Homebox from the Home Assistant sidebar. The button
++  // is for after signing out, which would otherwise be undone right away.
++  import { useI18n } from "vue-i18n";
++  import { toast } from "@/components/ui/sonner";
++  import { Button } from "@/components/ui/button";
++
++  const { t } = useI18n();
++  const ctx = useAuthContext();
++  const api = usePublicApi();
++  const route = useRoute();
++  const redirectTo = useState<string | null>("authRedirect");
++  const loading = ref(false);
++
++  async function login() {
++    loading.value = true;
++    const { error } = await ctx.login(api, "", "", true, "homeassistant");
++    loading.value = false;
++
++    if (error) {
++      toast.error(t("index.toast.home_assistant_failed"));
++      return;
++    }
++
++    signedOut.value = false;
++    // An invitation is accepted on the home page, once there is an account.
++    const { token } = route.query;
++    navigateTo(token ? { path: "/home", query: { token } } : redirectTo.value || "/home");
++    redirectTo.value = null;
++  }
++
++  onMounted(() => {
++    if (!signedOut.value) {
++      login();
++    }
++  });
++</script>
++
++<template>
++  <Button variant="outline" data-testid="home-assistant-login-button" :disabled="loading" @click="login">
++    {{ $t("index.login_home_assistant") }}
++  </Button>
++</template>
 diff --git a/frontend/composables/use-auth-context.ts b/frontend/composables/use-auth-context.ts
-index e482860..3a553b7 100644
+index e482860..2d01ec4 100644
 --- a/frontend/composables/use-auth-context.ts
 +++ b/frontend/composables/use-auth-context.ts
-@@ -2,6 +2,7 @@ import type { CookieRef } from "nuxt/app";
- import type { PublicApi } from "~~/lib/api/public";
+@@ -3,6 +3,10 @@ import type { PublicApi } from "~~/lib/api/public";
  import type { UserOut } from "~~/lib/api/types/data-contracts";
  import type { UserClient } from "~~/lib/api/user";
-+import { clearSignedOut, markSignedOut } from "~~/lib/signed-out";
  
++// Keeps the Home Assistant sidebar from signing somebody in again who has just
++// signed out. Remembered for the browser tab.
++export const signedOut = useSessionStorage("hb.auth.signed_out", false);
++
  export interface IAuthContext {
    get token(): boolean | null;
-@@ -31,6 +32,11 @@ export interface IAuthContext {
+   get attachmentToken(): string | null;
+@@ -30,7 +34,13 @@ export interface IAuthContext {
+   /**
     * Logs in the user and sets the authorization context via cookies
     */
-   login(api: PublicApi, email: string, password: string, stayLoggedIn: boolean): ReturnType<PublicApi["login"]>;
-+
-+  /**
-+   * Logs in as the Home Assistant user who opened Homebox from the sidebar
-+   */
-+  loginHomeAssistant(api: PublicApi): ReturnType<PublicApi["login"]>;
+-  login(api: PublicApi, email: string, password: string, stayLoggedIn: boolean): ReturnType<PublicApi["login"]>;
++  login(
++    api: PublicApi,
++    email: string,
++    password: string,
++    stayLoggedIn: boolean,
++    provider?: string
++  ): ReturnType<PublicApi["login"]>;
  }
  
  class AuthContext implements IAuthContext {
-@@ -84,9 +90,16 @@ class AuthContext implements IAuthContext {
+@@ -83,8 +93,8 @@ class AuthContext implements IAuthContext {
+     console.log("Session invalidated");
    }
  
-   async login(api: PublicApi, email: string, password: string, stayLoggedIn: boolean) {
+-  async login(api: PublicApi, email: string, password: string, stayLoggedIn: boolean) {
 -    const r = await api.login(email, password, stayLoggedIn);
-+    return this.startSession(await api.login(email, password, stayLoggedIn));
-+  }
-+
-+  async loginHomeAssistant(api: PublicApi) {
-+    return this.startSession(await api.loginHomeAssistant());
-+  }
++  async login(api: PublicApi, email: string, password: string, stayLoggedIn: boolean, provider?: string) {
++    const r = await api.login(email, password, stayLoggedIn, provider);
  
-+  private startSession(r: Awaited<ReturnType<PublicApi["login"]>>) {
      if (!r.error) {
-+      clearSignedOut();
        const expiresAt = new Date(r.data.expiresAt);
-       this._token = useCookie(AuthContext.cookieTokenKey);
-       this._attachmentToken = useCookie(AuthContext.cookieAttachmentTokenKey, {
-@@ -99,6 +112,7 @@ class AuthContext implements IAuthContext {
+@@ -99,6 +109,7 @@ class AuthContext implements IAuthContext {
    }
  
    async logout(api: UserClient) {
-+    markSignedOut();
++    signedOut.value = true;
      const r = await api.user.logout();
  
      if (!r.error) {
 diff --git a/frontend/lib/api/public.ts b/frontend/lib/api/public.ts
-index 9124d2a..dc2eec5 100644
+index 9124d2a..4641ae4 100644
 --- a/frontend/lib/api/public.ts
 +++ b/frontend/lib/api/public.ts
-@@ -17,7 +17,8 @@ export type StatusResult = {
- 
- export class PublicApi extends BaseAPI {
-   public status() {
--    return this.http.get<APISummary>({ url: route("/status") });
-+    // Set when Homebox was opened from the Home Assistant sidebar.
-+    return this.http.get<APISummary & { homeAssistant?: boolean }>({ url: route("/status") });
+@@ -20,9 +20,9 @@ export class PublicApi extends BaseAPI {
+     return this.http.get<APISummary>({ url: route("/status") });
    }
  
-   public login(username: string, password: string, stayLoggedIn = false) {
-@@ -31,6 +32,13 @@ export class PublicApi extends BaseAPI {
-     });
-   }
- 
-+  public loginHomeAssistant() {
-+    return this.http.post<object, TokenResponse>({
-+      url: route("/users/login", { provider: "homeassistant" }),
-+      body: {},
-+    });
-+  }
-+
-   public register(body: UserRegistration) {
-     return this.http.post<UserRegistration, TokenResponse>({ url: route("/users/register"), body });
-   }
-diff --git a/frontend/lib/signed-out.ts b/frontend/lib/signed-out.ts
-new file mode 100644
-index 0000000..8c272df
---- /dev/null
-+++ b/frontend/lib/signed-out.ts
-@@ -0,0 +1,16 @@
-+// In the Home Assistant sidebar the login page signs people in by itself. It
-+// must not do that to somebody who has just signed out, or they could never
-+// reach the login form to use another account. Remembered for the browser tab.
-+const key = "hb.auth.signed_out";
-+
-+export function markSignedOut() {
-+  sessionStorage.setItem(key, "true");
-+}
-+
-+export function clearSignedOut() {
-+  sessionStorage.removeItem(key);
-+}
-+
-+export function hasSignedOut(): boolean {
-+  return sessionStorage.getItem(key) === "true";
-+}
+-  public login(username: string, password: string, stayLoggedIn = false) {
++  public login(username: string, password: string, stayLoggedIn = false, provider = "local") {
+     return this.http.post<LoginForm, TokenResponse>({
+-      url: route("/users/login"),
++      url: route("/users/login", { provider }),
+       body: {
+         username,
+         password,
+diff --git a/frontend/lib/api/types/data-contracts.ts b/frontend/lib/api/types/data-contracts.ts
+index e1e445b..7d7e149 100644
+--- a/frontend/lib/api/types/data-contracts.ts
++++ b/frontend/lib/api/types/data-contracts.ts
+@@ -1344,6 +1344,7 @@ export interface APISummary {
+   build: Build;
+   demo: boolean;
+   health: boolean;
++  homeAssistant: boolean;
+   labelPrinting: boolean;
+   latest: Latest;
+   message: string;
 diff --git a/frontend/locales/en.json b/frontend/locales/en.json
 index 0b4c387..6bc5298 100644
 --- a/frontend/locales/en.json
@@ -601,84 +612,30 @@ index 0b4c387..6bc5298 100644
          "delete_account_confirm": "Are you sure you want to delete your account? If you are the last member in your group all your data will be deleted. This action cannot be undone.",
          "delete_account_sub": "Delete your account and all its associated data. This can not be undone.",
 diff --git a/frontend/pages/index.vue b/frontend/pages/index.vue
-index ced9d0b..466942e 100644
+index ced9d0b..63acd49 100644
 --- a/frontend/pages/index.vue
 +++ b/frontend/pages/index.vue
-@@ -21,6 +21,7 @@
+@@ -16,6 +16,7 @@
+   import LanguageSelector from "~/components/App/LanguageSelector.vue";
+   import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+   import AppLogo from "~/components/App/Logo.vue";
++  import HomeAssistantLogin from "~/components/App/HomeAssistantLogin.vue";
+   import FormTextField from "~/components/Form/TextField.vue";
+   import FormPassword from "~/components/Form/Password.vue";
    import FormCheckbox from "~/components/Form/Checkbox.vue";
-   import PasswordScore from "~/components/global/PasswordScore.vue";
-   import { PASSWORD_MIN_LENGTH, PASSWORD_RULES } from "~/lib/passwords";
-+  import { hasSignedOut } from "~~/lib/signed-out";
- 
-   const { t } = useI18n();
- 
-@@ -78,6 +79,11 @@
-     if (status?.oidc?.enabled && status?.oidc?.autoRedirect && !oidcError.value && !shownErrorMessage.value) {
-       loginWithOIDC();
-     }
-+
-+    // Opened from the Home Assistant sidebar, by somebody signed in there.
-+    if (status?.homeAssistant && !hasSignedOut()) {
-+      loginWithHomeAssistant();
-+    }
-   });
- 
-   const isEvilAccentTheme = useIsThemeInList([
-@@ -220,6 +226,22 @@
-     window.location.href = `${getSubPath()}/api/v1/users/login/oidc`;
-   }
- 
-+  async function loginWithHomeAssistant() {
-+    loading.value = true;
-+    const { error } = await ctx.loginHomeAssistant(api);
-+    loading.value = false;
-+
-+    if (error) {
-+      toast.error(t("index.toast.home_assistant_failed"));
-+      return;
-+    }
-+
-+    // An invitation is accepted on the home page, once there is an account.
-+    const token = groupToken.value;
-+    navigateTo(token ? { path: "/home", query: { token } } : redirectTo.value || "/home");
-+    redirectTo.value = null;
-+  }
-+
-   const [registerForm, toggleLogin] = useToggle();
- </script>
- 
-@@ -442,6 +464,18 @@
-                   >
-                     {{ status.oidc.buttonText || "Sign in with OIDC" }}
-                   </Button>
-+
-+                  <Button
-+                    v-if="status?.homeAssistant"
-+                    type="button"
-+                    variant="outline"
-+                    class="w-full"
-+                    data-testid="home-assistant-login-button"
-+                    :disabled="loading"
-+                    @click="loginWithHomeAssistant"
-+                  >
-+                    {{ $t("index.login_home_assistant") }}
-+                  </Button>
-                 </CardFooter>
+@@ -446,6 +447,7 @@
                </Card>
              </form>
+           </Transition>
++          <HomeAssistantLogin v-if="status?.homeAssistant" class="mt-4 w-full md:w-[500px]" />
+           <div class="mt-6 text-center">
+             <Button
+               v-if="status && status.allowRegistration && status?.oidc?.allowLocal !== false"
 diff --git a/frontend/pages/profile.vue b/frontend/pages/profile.vue
-index dc9080f..623fdd5 100644
+index dc9080f..51d4375 100644
 --- a/frontend/pages/profile.vue
 +++ b/frontend/pages/profile.vue
-@@ -26,6 +26,7 @@
-   import PasswordScore from "~/components/global/PasswordScore.vue";
-   import { PASSWORD_MIN_LENGTH, PASSWORD_RULES } from "~/lib/passwords";
-   import type { APIKeyOut } from "~~/lib/api/types/data-contracts";
-+  import { markSignedOut } from "~~/lib/signed-out";
- 
-   const { t } = useI18n();
- 
-@@ -51,6 +52,9 @@
+@@ -51,6 +51,9 @@
  
    const auth = useAuthContext();
  
@@ -688,15 +645,15 @@ index dc9080f..623fdd5 100644
    const details = computed(() => {
      return [
        {
-@@ -126,6 +130,7 @@
+@@ -126,6 +129,7 @@
      // Every session token was revoked server-side, including this one, so clear
      // the local session and send the user back to the login flow.
      toast.success(t("profile.toast.logout_all_success"));
-+    markSignedOut();
++    signedOut.value = true;
      auth.invalidateSession();
      navigateTo("/");
    }
-@@ -321,8 +326,8 @@
+@@ -321,8 +325,8 @@
              :label="$t('profile.current_password')"
              name="current-password"
              autocomplete="current-password"

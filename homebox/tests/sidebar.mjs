@@ -39,6 +39,7 @@ async function until(what, check) {
 }
 
 let session;
+const run = (script, ...args) => call("POST", `${session}/execute/sync`, { script, args });
 try {
   await until("chromedriver", async () => (await call("GET", "/status")).ready);
   const created = await call("POST", "/session", {
@@ -50,7 +51,6 @@ try {
   });
   session = `/session/${created.sessionId}`;
 
-  const run = (script, ...args) => call("POST", `${session}/execute/sync`, { script, args });
   const open = () => call("POST", `${session}/url`, { url: target });
   const path = () => run("return location.pathname");
   const shows = selector => run("return !!document.querySelector(arguments[0])", selector);
@@ -80,15 +80,15 @@ try {
   await open();
   await greets("Bob Example");
 
-  // Signing out is not undone by the next page.
+  const staysSignedOut = async when => {
+    await until(`the login page ${when}`, () => shows(button));
+    await sleep(2000);
+    if (!(await shows(button))) throw new Error(`signed back in ${when}`);
+  };
   await click(logout);
-  await until("the login page after signing out", () => shows(button));
-  await sleep(2000);
-  if (!(await shows(button))) throw new Error("signed straight back in after signing out");
+  await staysSignedOut("after signing out");
   await open();
-  await until("the login page to stay", () => shows(button));
-  await sleep(2000);
-  if (!(await shows(button))) throw new Error("signed back in after signing out and reloading");
+  await staysSignedOut("after reloading");
 
   await click(button);
   await greets("Bob Example");
@@ -96,11 +96,7 @@ try {
 } catch (error) {
   console.error(`sidebar: ${error.message}`);
   if (session) {
-    const page = await call("POST", `${session}/execute/sync`, {
-      script: "return location.href + '\\n' + document.body.innerText",
-      args: [],
-    }).catch(() => "");
-    console.error(page);
+    console.error(await run("return location.href + '\\n' + document.body.innerText").catch(() => ""));
   }
   process.exitCode = 1;
 } finally {

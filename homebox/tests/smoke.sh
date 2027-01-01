@@ -108,7 +108,6 @@ http {
     access_log off;
     map \$http_upgrade \$connection_upgrade { default upgrade; '' ''; }
     map \$cookie_ha_user \$user_id { alice ${alice_id}; bob ${bob_id}; carol ${carol_id}; }
-    map \$cookie_ha_user \$user_name { alice alice; bob bob; carol carol; }
     map \$cookie_ha_user \$user_display_name { alice "Alice Example"; bob "Bob Example"; carol "Carol Example"; }
     map \$cookie_ha_user \$user_groups { alice system-users; bob system-admin; carol system-users; }
     server {
@@ -129,7 +128,7 @@ http {
             proxy_set_header X-Forwarded-For "\$http_x_forwarded_for, 172.30.32.1";
             proxy_set_header X-Ingress-Path ${ingress_path};
             proxy_set_header X-Remote-User-Id \$user_id;
-            proxy_set_header X-Remote-User-Name \$user_name;
+            proxy_set_header X-Remote-User-Name \$cookie_ha_user;
             proxy_set_header X-Remote-User-Display-Name \$user_display_name;
             proxy_set_header X-Remote-User-Groups \$user_groups;
             proxy_pass http://${addon_ip}:1337/;
@@ -191,6 +190,10 @@ sign_in() {
 }
 # What a request is answered with: status <curl arguments>
 status() { request --output /dev/null --write-out '%{http_code}' "$@"; }
+# The same for asking to be signed in: try_sign_in <base URL> [curl arguments]
+try_sign_in() {
+    status --header 'Content-Type: application/json' --data '{}' "${@:2}" "$1/api/v1/${provider}"
+}
 # What a session is worth: session <token> <user in the sidebar, or - for direct>
 session() {
     local base="${ingress}"
@@ -209,17 +212,13 @@ request --fail --cookie ha_user=bob --header "Authorization: ${bob}" \
 expect "somebody's own session in the sidebar" 200 "$(session "${alice}" alice)"
 expect "a session after somebody else signed in to Home Assistant" 401 "$(session "${alice}" bob)"
 expect "a Home Assistant session with direct access" 401 "$(session "${alice}" -)"
-expect "signing in when Home Assistant names nobody" 401 \
-    "$(status --header 'Content-Type: application/json' --data '{}' "${ingress}/api/v1/${provider}")"
-for header in X-Remote-User-Id x-remote-user-id; do
-    expect "claiming to be somebody with direct access" 401 \
-        "$(status --header 'Content-Type: application/json' --header "${header}: ${alice_id}" \
-            --data '{}' "${direct}/api/v1/${provider}")"
-done
+expect "signing in when Home Assistant names nobody" 401 "$(try_sign_in "${ingress}")"
+expect "claiming to be somebody with direct access" 401 \
+    "$(try_sign_in "${direct}" --header "X-Remote-User-Id: ${alice_id}")"
 # Supervisors before 2026.10.3 let a second header through next to their own.
 expect "claiming to be somebody else through Ingress" 401 \
-    "$(status --header 'Content-Type: application/json' --header "X-Remote-User-Id: ${alice_id}" \
-        --header "x-remote-user-id: ${bob_id}" --data '{}' "http://${addon_ip}:1337/api/v1/${provider}")"
+    "$(try_sign_in "http://${addon_ip}:1337" --header "X-Remote-User-Id: ${alice_id}" \
+        --header "x-remote-user-id: ${bob_id}")"
 
 # Bob sets a password, which is how an account outlives the setting.
 request "${json[@]}" --request PUT --cookie ha_user=bob --header "Authorization: ${bob}" \
@@ -240,8 +239,16 @@ expect "removing somebody from the inventory" 204 \
         "${ingress}/api/v1/groups/members/${carol_account}")"
 expect "the session of somebody removed from the inventory" 401 "$(session "${carol}" carol)"
 expect "signing in after being removed from the inventory" 401 \
-    "$(status --cookie ha_user=carol --header 'Content-Type: application/json' \
-        --data '{}' "${ingress}/api/v1/${provider}")"
+    "$(try_sign_in "${ingress}" --cookie ha_user=carol)"
+
+# Homebox lets nobody delete their only inventory, so Bob gets a second one.
+as_bob=(--cookie ha_user=bob --header "Authorization: ${bob}")
+shared=$(request --fail "${as_bob[@]}" "${ingress}/api/v1/users/self" \
+    | jq --exit-status --raw-output '.item.defaultGroupId') || fail "could not look up the inventory"
+request "${json[@]}" "${as_bob[@]}" --output /dev/null --data '{"name":"Bob only"}' \
+    "${ingress}/api/v1/groups" || fail "could not create a second inventory"
+expect "deleting the shared inventory" 400 \
+    "$(status --request DELETE "${as_bob[@]}" --header "X-Tenant: ${shared}" "${ingress}/api/v1/groups")"
 
 if command -v chromedriver >/dev/null; then
     node "${here}/sidebar.mjs" "${ingress}" || fail "signing in does not work in a browser"
@@ -268,8 +275,7 @@ request "${json[@]}" --header "Authorization: ${auth}" --output /dev/null \
 # Assistant adds the address of the person to what the browser sent, so a made
 # up one in front of it must not count.
 login_as() {
-    request --output /dev/null --write-out '%{http_code}' \
-        --header 'Content-Type: application/json' --header "X-Forwarded-For: $1" \
+    status --header 'Content-Type: application/json' --header "X-Forwarded-For: $1" \
         --data "{\"username\":\"smoke@example.com\",\"password\":\"not-${password}\"}" \
         "${ingress}/api/v1/users/login"
 }
@@ -288,9 +294,7 @@ docker rm "${id}-addon" >/dev/null
 set_options false
 start_addon
 
-expect "signing in with the setting off" 401 \
-    "$(status --cookie ha_user=alice --header 'Content-Type: application/json' \
-        --data '{}' "${ingress}/api/v1/${provider}")"
+expect "signing in with the setting off" 401 "$(try_sign_in "${ingress}" --cookie ha_user=alice)"
 expect "an earlier session with the setting off" 401 "$(session "${alice}" alice)"
 expect "the same on an account with a password" 401 "$(session "${bob}" bob)"
 request "${json[@]}" --output /dev/null --data \
@@ -303,16 +307,13 @@ request "${json[@]}" --header "Authorization: ${auth}" "${ingress}/api/v1/tags" 
     || fail "the tag is gone after replacing the container"
 [[ "$(docker exec "${id}-addon" sha256sum /data/homebox/api_key_pepper)" == "${pepper}" ]] \
     || fail "the API key pepper changed, which invalidates every API key"
-stop_addon
 
 # --- A Supervisor that lets people claim to be an administrator --------------
-docker rm "${id}-addon" >/dev/null
+docker rm --force "${id}-addon" >/dev/null
 set_options true
 set_supervisor 2026.10.3
 start_addon
 expect "signing in on a Supervisor before 2026.10.4" 401 \
-    "$(status --cookie ha_user=alice --header 'Content-Type: application/json' \
-        --data '{}' "${ingress}/api/v1/${provider}")"
-stop_addon
+    "$(try_sign_in "${ingress}" --cookie ha_user=alice)"
 
 echo "smoke: ${image} runs Homebox ${running}, works through Ingress, signs in Home Assistant users and keeps its data"

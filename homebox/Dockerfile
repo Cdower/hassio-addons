@@ -65,7 +65,8 @@ ARG HOMEBOX_VERSION
 
 WORKDIR /usr/src/homebox
 
-COPY --from=frontend /usr/src/homebox /usr/src/homebox
+COPY --from=frontend /usr/src/homebox/backend /usr/src/homebox/backend
+COPY --from=frontend /usr/src/homebox/frontend/.output/public/ /usr/src/homebox/backend/app/api/static/public/
 
 # Homebox reaches for the image codecs by name at runtime rather than linking
 # them in, which is what leaves the binary asking for a dynamic loader despite
@@ -79,9 +80,6 @@ RUN \
         aarch64) ARCH="arm64"; INTERPRETER="/lib/ld-musl-aarch64.so.1" ;; \
         *) echo "Unsupported BUILD_ARCH: ${BUILD_ARCH}" >&2; exit 1 ;; \
     esac \
-    \
-    && cp -R /usr/src/homebox/frontend/.output/public/. \
-        /usr/src/homebox/backend/app/api/static/public/ \
     \
     && cd /usr/src/homebox/backend \
     && CGO_ENABLED=0 GOOS=linux GOARCH="${ARCH}" go build \

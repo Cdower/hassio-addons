@@ -254,23 +254,6 @@ port. [Signing in with Home Assistant](#signing-in-with-home-assistant) does not
 work there. Turn on [`ssl`](#option-ssl) if you expose it
 to anything you do not trust.
 
-## About Ingress and Homebox
-
-Homebox expects to own the whole domain it is served from. Ingress gives it a
-path inside Home Assistant's instead, so out of the box the panel would load
-and then ask Home Assistant for Homebox's files rather than asking Homebox.
-
-This app makes it work anyway. The frontend is built from source here, so two
-small patches for this go on along the way: one adds a plugin that points Homebox's API
-at the path Ingress handed out, and one fixes the addresses the browser
-resolves by itself, where no plugin can reach. NGINX writes that path into the
-page per request, and Nuxt reads it back at runtime.
-
-The practical consequences are in [Known quirks](#known-quirks): a couple of
-things that build a link out of the browser's address bar assume Homebox owns
-the whole domain, and those are worth reaching through
-[direct access](#direct-access) instead.
-
 ## Backups
 
 This app is backed up cold, which means Home Assistant stops it for the moment
@@ -340,27 +323,8 @@ Assistant Community Apps, by [Franck Nijhof][frenck] and its
 
 ## License
 
-MIT License
-
-Copyright (c) 2026 Franck Nijhof
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+MIT, copyright Franck Nijhof. See
+[LICENSE.md](https://github.com/Cdower/hassio-addons/blob/main/homebox/LICENSE.md).
 
 [app-homebox]: https://github.com/hassio-addons/app-homebox
 [contributors]: https://github.com/hassio-addons/app-homebox/graphs/contributors

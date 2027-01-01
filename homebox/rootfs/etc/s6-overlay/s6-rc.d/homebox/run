@@ -61,12 +61,9 @@ if bashio::config.has_value 'base_url'; then
     export HBOX_OPTIONS_HOSTNAME
 fi
 
-# Signs in whoever Home Assistant says is at the sidebar. The NGINX in front is
-# what makes that safe to believe: see the headers in its two templates.
-#
-# It also takes a Supervisor that drops all of these headers from what the
-# browser sends. Before 2026.10.4 anybody could claim to be an administrator,
-# so there, or when the version is not known, nobody is signed in this way.
+# Signs in whoever Home Assistant says is at the sidebar. Supervisors before
+# 2026.10.4 let anybody there claim to be an administrator, so with those, or
+# when the version is not known, this stays off.
 export HBOX_OPTIONS_HOME_ASSISTANT_LOGIN="false"
 if bashio::config.true 'home_assistant_sign_in'; then
     supervisor=$(bashio::info.supervisor || true)

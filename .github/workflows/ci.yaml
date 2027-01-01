@@ -198,23 +198,22 @@ jobs:
       - name: Run add-on tests
         run: |
           shopt -s nullglob
-          suites=(*/tests)
-          if [[ ${#suites[@]} -eq 0 ]]; then
+          # An add-on without Python of its own has only a smoke test, which the
+          # build job runs on the image.
+          projects=(*/pyproject.toml)
+          if [[ ${#projects[@]} -eq 0 ]]; then
             echo "::error::No add-on test suites found"
             exit 1
           fi
-          for suite in "${suites[@]}"; do
-            addon="${suite%/tests}"
-            # An add-on without Python of its own has only a smoke test, which
-            # the build job runs on the image.
-            [[ -f "${addon}/pyproject.toml" ]] || continue
+          for project in "${projects[@]}"; do
+            addon="${project%/pyproject.toml}"
             echo "::group::${addon}"
             # uv.lock's runtime dependencies plus the add-on's `test` group
             # (pytest and whatever the base image ships that the tests need),
             # in the add-on's own virtual environment. --locked fails if
             # uv.lock has fallen behind pyproject.toml.
             uv run --project "${addon}" --locked --group test \
-              pytest "${suite}" -v
+              pytest "${addon}/tests" -v
             echo "::endgroup::"
           done
       - name: Run custom integration tests
