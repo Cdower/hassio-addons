@@ -121,7 +121,7 @@ COPY --from=backend /homebox /usr/bin/homebox
 COPY rootfs /
 
 HEALTHCHECK \
-    CMD curl --silent --fail http://127.0.0.1:47745/api/v1/status || exit 1
+    CMD ["curl", "--silent", "--fail", "http://127.0.0.1:47745/api/v1/status"]
 
 LABEL \
     io.hass.name="${BUILD_NAME}" \
