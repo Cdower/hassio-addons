@@ -158,7 +158,8 @@ done
 script=$(grep --only-matching --extended-regexp "${ingress_path}/_nuxt/[^\"]+\.js" <<<"${page}" | head -n 1)
 type=$(request --fail --output /dev/null --write-out '%{content_type}' "http://${supervisor_ip}${script}")
 [[ "${type}" == *javascript* ]] || fail "${script} came back as '${type}', not as JavaScript"
-request --head "${ingress}/" | grep --quiet --ignore-case '^x-frame-options: sameorigin' \
+headers=$(request --head "${ingress}/")
+grep --quiet --ignore-case '^x-frame-options: sameorigin' <<<"${headers}" \
     || fail "Home Assistant could not show the page in its sidebar: no 'X-Frame-Options: SAMEORIGIN'"
 code=$(docker exec "${id}-addon" curl --silent --output /dev/null \
     --write-out '%{http_code}' "http://${addon_ip}:1337/")
