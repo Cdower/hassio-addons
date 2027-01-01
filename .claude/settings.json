@@ -1,4 +1,21 @@
 {
+  "permissions": {
+    "allow": [
+      "Bash(prek run *)",
+      "Bash(ruff check *)",
+      "Bash(ruff format *)",
+      "Bash(uv run --project acpro-thermostat *)",
+      "Bash(uv run --project calibre-web-automated *)",
+      "Bash(uv run --project tests/sleeptracker *)",
+      "Bash(ls:*)",
+      "Bash(wc:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(cat:*)",
+      "Bash(which:*)",
+      "Bash(readlink:*)"
+    ]
+  },
   "hooks": {
     "PreToolUse": [
       {
