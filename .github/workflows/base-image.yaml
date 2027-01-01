@@ -240,9 +240,9 @@ jobs:
             echo "## Releasing"
             echo
             echo "The add-on's version is unchanged. After merging, run **Bump**" \
-                 "with \`${base_version}\` (the add-on restarts its 4th segment" \
-                 "on an upstream bump), merge that PR, then run **Release**." \
-                 "See RELEASING.md."
+                 "and leave its version empty: it works out \`${base_version}\`" \
+                 "(the add-on restarts its 4th segment on an upstream bump)." \
+                 "Merge that PR, then run **Release**. See RELEASING.md."
             if [[ "${HAVE_PAT}" != "true" ]]; then
               echo
               echo "CI was started by hand on this branch, because the push came" \

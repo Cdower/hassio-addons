@@ -60,26 +60,37 @@ jobs:
             done | jq --slurp --compact-output '.'
           )
           echo "builds=${builds}" >> "$GITHUB_OUTPUT"
-      - name: Check the Release workflow offers every add-on
+      - name: Check the add-on dropdowns offer every add-on
+        # The workflows that ask which add-on to act on: a dispatch form's
+        # options cannot be read from the repository, so each lists the slugs.
         env:
-          WORKFLOW: .github/workflows/release.yaml
+          WORKFLOWS: >-
+            .github/workflows/bump.yaml
+            .github/workflows/deploy.yaml
+            .github/workflows/release.yaml
         run: |
           slugs=$(
             find . -mindepth 2 -maxdepth 2 -name config.yaml -print0 \
               | xargs -0 yq --no-colors --output-format json eval '.slug' \
               | jq --slurp --compact-output 'sort'
           )
-          options=$(
-            yq --no-colors --output-format json \
-              eval '.on.workflow_dispatch.inputs.addon.options' "${WORKFLOW}" \
-              | jq --compact-output 'sort'
-          )
-          if [[ "${slugs}" != "${options}" ]]; then
-            echo "::error file=${WORKFLOW}::The addon dropdown lists ${options}," \
-                 "but the add-on slugs are ${slugs}. Update its options."
+          failed=false
+          for workflow in ${WORKFLOWS}; do
+            options=$(
+              yq --no-colors --output-format json \
+                eval '.on.workflow_dispatch.inputs.addon.options' "${workflow}" \
+                | jq --compact-output 'sort'
+            )
+            if [[ "${slugs}" != "${options}" ]]; then
+              echo "::error file=${workflow}::The addon dropdown lists ${options}," \
+                   "but the add-on slugs are ${slugs}. Update its options."
+              failed=true
+            fi
+          done
+          if [[ "${failed}" == "true" ]]; then
             exit 1
           fi
-          echo "Release dropdown matches the add-on slugs: ${slugs}"
+          echo "The add-on dropdowns match the add-on slugs: ${slugs}"
 
   lint-app:
     name: Lint App (${{ matrix.addon }})
@@ -130,7 +141,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Run prek hooks
-        uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2  # v3.1.2
+        uses: j178/prek-action@a823005f58e444f53aa44082571ac2cc45c38a87  # v3.1.3
         with:
           # The newest prek this pinned action release bundles a checksum
           # for, so the download is always verified. The default, `latest`,
@@ -177,7 +188,7 @@ jobs:
           fi
           echo "version=${versions}" >> "$GITHUB_OUTPUT"
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: ${{ steps.uv.outputs.version }}
           # uv also provides the Python the tests run on, from each add-on's
