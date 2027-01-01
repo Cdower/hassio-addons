@@ -91,13 +91,14 @@ http {
             return 200 '{"result":"ok","data":{"name":"Homebox","slug":"homebox","ip_address":"${addon_ip}","ingress_port":1337}}';
         }
         location = /addons/self/options/config {
-            return 200 '{"result":"ok","data":{"allow_registration":true,"auto_increment_asset_id":true,"max_upload_size":10,"ssl":false,"certfile":"fullchain.pem","keyfile":"privkey.pem"}}';
+            return 200 '{"result":"ok","data":{"allow_registration":true,"auto_increment_asset_id":true,"max_upload_size":10,"smtp_host":"mail.example.com","ssl":false,"certfile":"fullchain.pem","keyfile":"privkey.pem"}}';
         }
         location ${ingress_path}/ {
             proxy_http_version 1.1;
             proxy_set_header Connection \$connection_upgrade;
             proxy_set_header Host \$http_host;
             proxy_set_header Upgrade \$http_upgrade;
+            proxy_set_header X-Forwarded-For "\$http_x_forwarded_for, 172.30.32.1";
             proxy_set_header X-Ingress-Path ${ingress_path};
             proxy_pass http://${addon_ip}:1337/;
         }
@@ -138,6 +139,14 @@ code=$(docker exec "${id}-addon" curl --silent --output /dev/null \
     --write-out '%{http_code}' "http://${addon_ip}:1337/")
 [[ "${code}" == "403" ]] || fail "the Ingress port answered ${code} to something other than Ingress"
 
+# --- Options that are not set ------------------------------------------------
+# Only smtp_host is. What is left out must not reach Homebox as the word "null".
+# shellcheck disable=SC2016 # expanded in the container
+if docker exec "${id}-addon" sh -c \
+    'tr "\0" "\n" < "/proc/$(pidof homebox)/environ"' | grep '^HBOX_.*=null$'; then
+    fail "Homebox was started with the word null for an option that is not set"
+fi
+
 # --- What is stored outlives the container ------------------------------------
 password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 json=(--fail --header 'Content-Type: application/json')
@@ -154,6 +163,23 @@ auth=$(token) || fail "could not log in"
 request "${json[@]}" --header "Authorization: ${auth}" --output /dev/null \
     --data '{"name":"kept across an update"}' "${ingress}/api/v1/tags" \
     || fail "could not create a tag"
+
+# One person getting their password wrong must not lock out the others. Home
+# Assistant adds the address of the person to what the browser sent, so a made
+# up one in front of it must not count.
+login_as() {
+    request --output /dev/null --write-out '%{http_code}' \
+        --header 'Content-Type: application/json' --header "X-Forwarded-For: $1" \
+        --data "{\"username\":\"smoke@example.com\",\"password\":\"not-${password}\"}" \
+        "${ingress}/api/v1/users/login"
+}
+for attempt in 1 2 3 4 5 6 7; do
+    code=$(login_as "198.51.100.${attempt}, 192.0.2.66")
+done
+[[ "${code}" == "429" ]] || fail "seven wrong passwords in a row were answered with ${code}, not 429"
+code=$(login_as 192.0.2.10)
+[[ "${code}" != "429" ]] || fail "one person's wrong passwords locked out somebody else"
+
 pepper=$(docker exec "${id}-addon" sha256sum /data/homebox/api_key_pepper)
 
 stop_addon

@@ -4,6 +4,23 @@ server {
     include /etc/nginx/includes/server_params.conf;
     include /etc/nginx/includes/proxy_params.conf;
 
+    # Only the Supervisor gets in here. This looks at the address the
+    # connection came from, because the lines below replace $remote_addr.
+    if ($realip_remote_addr != 172.30.32.2) {
+        return 403;
+    }
+
+    # Every Ingress request comes from the Supervisor, and Homebox limits
+    # failed logins by address, so the person's own one is taken from
+    # X-Forwarded-For. Otherwise one person getting their password wrong locks
+    # out the whole house. Home Assistant and the Supervisor each add the
+    # address they were called from to the end of that header. Reading it from
+    # the end and skipping Home Assistant's own network gives the first address
+    # that a client cannot make up.
+    set_real_ip_from 172.30.32.0/23;
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
+
     # Home Assistant compresses for the browser, and would unpack this first.
     gzip off;
 
@@ -49,9 +66,6 @@ server {
     sub_filter 'app:{baseURL:"/"' 'app:{baseURL:"$ingress_prefix/"';
 
     location / {
-        allow   172.30.32.2;
-        deny    all;
-
         proxy_pass http://backend;
     }
 }

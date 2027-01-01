@@ -14,6 +14,15 @@ First release, with Homebox [0.27.1][homebox-0.27.1].
   The Community Apps' own 0.1.0 release has Homebox 0.26.2; since then Homebox
   0.27.0 fixed 15 security issues, and 0.27.1 is a security release as well.
 
+### Fixed
+
+Compared to the Community Apps add-on:
+
+- One person getting their password wrong in the sidebar no longer locks
+  everybody else out. Homebox took all of them for the same address.
+- A mail option left empty is no longer passed to Homebox as the word `null`.
+  The log says which one is missing.
+
 ### Changed
 
 Compared to the Community Apps add-on:

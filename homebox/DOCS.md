@@ -132,6 +132,9 @@ raise it if attaching one fails.
 The mail server used to send password resets and invitations, for example
 `smtp.example.com`.
 
+Homebox needs the sender, username and password below as well, and sends no
+mail while one of them is empty.
+
 Leave it empty to switch email off entirely. Homebox works fine without it; you
 just hand out passwords yourself, and a forgotten one is reset from the command
 line rather than by mail.

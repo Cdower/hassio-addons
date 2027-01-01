@@ -17,10 +17,14 @@ keeps its network port closed unless you open it.
 
 This is a copy of the [Homebox add-on][app-homebox] from the Home Assistant
 Community Apps by [Franck Nijhof][frenck], taken from
-[commit `ea0e0a5`][commit] of December 31, 2026. What runs inside the
-container, the patches that make Homebox work in the sidebar included, is
-unchanged from there. What differs is how it is built and released:
+[commit `ea0e0a5`][commit] of December 31, 2026. The patches that
+make Homebox work in the sidebar are unchanged from there. What differs:
 
+- In the sidebar, failed logins are limited per person. In the original
+  everybody shares one limit, so one person's wrong passwords lock out the
+  rest.
+- Mail options left empty stay unset, instead of reaching Homebox as the word
+  `null`.
 - It moves to a new Homebox release without waiting for the original's own
   release.
 - The Homebox source is checked against a pinned checksum, and the images it

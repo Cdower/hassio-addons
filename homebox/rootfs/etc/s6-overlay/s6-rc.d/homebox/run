@@ -5,6 +5,9 @@
 # Runs the Homebox server
 # ==============================================================================
 declare log_level
+declare option
+declare value
+declare -A mailer
 
 export HBOX_MODE="production"
 
@@ -68,11 +71,24 @@ export HBOX_WEB_MAX_UPLOAD_SIZE
 if bashio::config.has_value 'smtp_host'; then
     HBOX_MAILER_HOST=$(bashio::config 'smtp_host')
     HBOX_MAILER_PORT=$(bashio::config 'smtp_port' '587')
-    HBOX_MAILER_FROM=$(bashio::config 'smtp_from')
-    HBOX_MAILER_USERNAME=$(bashio::config 'smtp_user')
-    HBOX_MAILER_PASSWORD=$(bashio::config 'smtp_password')
-    export HBOX_MAILER_HOST HBOX_MAILER_PORT HBOX_MAILER_FROM \
-        HBOX_MAILER_USERNAME HBOX_MAILER_PASSWORD
+    export HBOX_MAILER_HOST HBOX_MAILER_PORT
+
+    # bashio returns the word "null" for an option that is not set, which
+    # Homebox would take for a real sender, username or password.
+    mailer=(
+        [smtp_from]=HBOX_MAILER_FROM
+        [smtp_user]=HBOX_MAILER_USERNAME
+        [smtp_password]=HBOX_MAILER_PASSWORD
+    )
+    for option in "${!mailer[@]}"; do
+        if bashio::config.has_value "${option}"; then
+            value=$(bashio::config "${option}")
+            export "${mailer[${option}]}=${value}"
+        else
+            bashio::log.warning \
+                "Homebox sends no mail until the option ${option} is set too"
+        fi
+    done
 fi
 
 bashio::log.info "Starting Homebox..."
