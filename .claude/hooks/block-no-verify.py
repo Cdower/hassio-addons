@@ -6,8 +6,6 @@ the command and shows stderr to Claude. This is a guard rail, not a sandbox: it
 reads the command line only, so a commit made from inside a script is not seen.
 """
 
-from __future__ import annotations
-
 import json
 import re
 import sys
