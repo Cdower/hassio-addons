@@ -21,7 +21,8 @@ Community Apps by [Franck Nijhof][frenck], taken from
 container, the patches that make Homebox work in the sidebar included, is
 unchanged from there. What differs is how it is built and released:
 
-- It follows Homebox's releases on this repository's schedule.
+- It moves to a new Homebox release without waiting for the original's own
+  release.
 - The Homebox source is checked against a pinned checksum, and the images it
   is built with are pinned by digest.
 - pnpm is the version Homebox itself asks for, and the Alpine packages are

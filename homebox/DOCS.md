@@ -226,7 +226,8 @@ and uninstalling either deletes its data. Moving is by hand, one collection at
 a time:
 
 1. In the old Homebox, open Tools, create a backup of the collection and
-   download the zip.
+   download the zip. Homebox 0.26.2 makes one backup per start, so restart it
+   if the next one fails.
 1. Install this add-on, register an account, and leave its collection empty.
 1. Restore the zip into that empty collection, on the same page.
 1. Check the result, attachments included, before you uninstall the old one.
@@ -248,6 +249,11 @@ back, so move to the same version or a newer one.
   app that is not where it thinks it is, which goes wrong in ways that are hard
   to clear. Reach it through [direct access](#direct-access) to install it on a
   phone.
+- In the Ingress panel, things without a photo show a broken image on the cards
+  of the search page, where Homebox's own placeholder should be. Homebox asks
+  for it at the site root, and none of the patches cover it. It is only the
+  looks: photos you add do show, and so does the placeholder with
+  [direct access](#direct-access).
 - Thumbnails are made for photos in the formats phones actually produce, HEIC
   among them, but the original file is what gets stored and handed back on
   download.
