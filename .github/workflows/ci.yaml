@@ -216,16 +216,16 @@ jobs:
               pytest "${addon}/tests" -v
             echo "::endgroup::"
           done
-      - name: Run custom integration tests
-        # The integrations under custom_components/ are tested against Home
-        # Assistant itself, in an environment of their own
-        # (tests/<integration>/pyproject.toml and uv.lock) on the Python its
-        # .python-version names.
+      - name: Run the other test suites
+        # Each suite under tests/ has an environment of its own
+        # (tests/<suite>/pyproject.toml and uv.lock) on the Python its
+        # .python-version names: the integrations under custom_components/,
+        # tested against Home Assistant itself, and the Claude Code hooks.
         run: |
           shopt -s nullglob
           projects=(tests/*/pyproject.toml)
           if [[ ${#projects[@]} -eq 0 ]]; then
-            echo "::error::No custom integration test suites found"
+            echo "::error::No test suites found under tests/"
             exit 1
           fi
           for project in "${projects[@]}"; do
