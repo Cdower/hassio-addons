@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook: refuse `git commit --no-verify` (or `-n`).
+"""Claude Code PreToolUse hook: refuse `git commit` and `git push` with --no-verify.
 
-Skipping the git hooks skips the secret scan in prek.toml. Exit code 2 blocks
+Skipping the git hooks skips the secret scans in prek.toml. Exit code 2 blocks
 the command and shows stderr to Claude. This is a guard rail, not a sandbox: it
-reads the command line only, so a commit made from inside a script is not seen.
+reads the command line only, so git run from inside a script is not seen.
 """
 
 import json
 import re
 import sys
 from os.path import basename
+from typing import NamedTuple
 
 SHELLS = {"bash", "sh", "zsh", "dash"}
 GIT_OPTIONS_WITH_VALUE = {
@@ -21,30 +22,55 @@ GIT_OPTIONS_WITH_VALUE = {
     "--namespace",
     "--work-tree",
 }
-# `git commit` options whose value is the next word, so that a value such as
-# `-m "-n"` is not mistaken for a flag.
-LONG_OPTIONS_WITH_VALUE = {
-    "--author",
-    "--cleanup",
-    "--date",
-    "--file",
-    "--fixup",
-    "--message",
-    "--pathspec-from-file",
-    "--reedit-message",
-    "--reuse-message",
-    "--squash",
-    "--template",
-    "--trailer",
+
+
+class Options(NamedTuple):
+    """How a git subcommand reads its options, as far as the hook needs to know.
+
+    An option's value is listed so that one such as `-m "-n"` is not mistaken
+    for a flag.
+    """
+
+    long_with_value: frozenset[str]
+    short_with_value: str
+    short_with_attached_value: str = ""
+    short_no_verify: str = ""
+
+
+SUBCOMMANDS = {
+    "commit": Options(
+        long_with_value=frozenset(
+            {
+                "--author",
+                "--cleanup",
+                "--date",
+                "--file",
+                "--fixup",
+                "--message",
+                "--pathspec-from-file",
+                "--reedit-message",
+                "--reuse-message",
+                "--squash",
+                "--template",
+                "--trailer",
+            }
+        ),
+        short_with_value="mFCct",
+        short_with_attached_value="Su",
+        short_no_verify="n",
+    ),
+    # `git push -n` is --dry-run, which is harmless.
+    "push": Options(
+        long_with_value=frozenset({"--exec", "--push-option", "--receive-pack", "--repo"}),
+        short_with_value="o",
+    ),
 }
-SHORT_OPTIONS_WITH_VALUE = "mFCct"
-SHORT_OPTIONS_WITH_ATTACHED_VALUE = "Su"
 
 ANSI_C_ESCAPES = {"n": "\n", "r": "\r", "t": "\t"}
 
 
-def commit_skips_hooks(args: list[str]) -> bool:
-    """Whether the arguments of a `git commit` include --no-verify or -n."""
+def has_no_verify(args: list[str], options: Options) -> bool:
+    """Whether a git subcommand's arguments include --no-verify."""
     words = iter(args)
     for word in words:
         if word == "--":
@@ -52,36 +78,42 @@ def commit_skips_hooks(args: list[str]) -> bool:
         # Git accepts any unambiguous abbreviation of a long option.
         if word.startswith("--no-veri"):
             return True
-        if word in LONG_OPTIONS_WITH_VALUE:
+        if word in options.long_with_value:
             next(words, None)
         elif word.startswith("-") and not word.startswith("--"):
             for position, flag in enumerate(word[1:], start=2):
-                if flag == "n":
+                if flag in options.short_no_verify:
                     return True
-                if flag in SHORT_OPTIONS_WITH_VALUE:
+                if flag in options.short_with_value:
                     if position == len(word):
                         next(words, None)
                     break
-                if flag in SHORT_OPTIONS_WITH_ATTACHED_VALUE:
+                if flag in options.short_with_attached_value:
                     break
     return False
 
 
 def git_skips_hooks(words: list[str]) -> bool:
-    """Whether one simple command is a `git commit` that skips the hooks."""
+    """Whether one simple command is a git commit or push that skips the hooks."""
     for index, word in enumerate(words):
         if basename(word) == "git":
             rest = words[index + 1 :]
             while rest and rest[0].startswith("-"):
                 rest = rest[2 if rest[0] in GIT_OPTIONS_WITH_VALUE else 1 :]
-            if rest and rest[0] == "commit" and commit_skips_hooks(rest[1:]):
+            options = SUBCOMMANDS.get(rest[0]) if rest else None
+            if options and has_no_verify(rest[1:], options):
                 return True
     return False
 
 
+def unescape_ansi_c(escape: re.Match[str]) -> str:
+    """The character that a backslash escape in `$'...'` stands for."""
+    return ANSI_C_ESCAPES.get(escape[1], escape[1])
+
+
 def scripts_run_by(words: list[str]) -> list[str]:
     """The scripts that one simple command passes to eval or to a shell's -c."""
-    scripts = []
+    scripts: list[str] = []
     for index, word in enumerate(words):
         if word == "eval":
             scripts.append(" ".join(words[index + 1 :]))
@@ -130,12 +162,10 @@ class Scanner:
             elif match := self.take(r"`((?:\\.|[^`\\])*)`"):
                 self.scripts.append(re.sub(r"\\([`$\\])", r"\1", match[1]))
                 word = (word or "") + "_"
-            elif quoted:
-                word = (word or "") + self.take(r'[^\\"$`]+|.')[0]
+            elif quoted and (match := self.take(r'[^\\"$`]+|.')):
+                word = (word or "") + match[0]
             elif match := self.take(r"\$'((?:\\.|[^'\\])*)'"):
-                word = (word or "") + re.sub(
-                    r"\\(.)", lambda e: ANSI_C_ESCAPES.get(e[1], e[1]), match[1], flags=re.DOTALL
-                )
+                word = (word or "") + re.sub(r"\\(.)", unescape_ansi_c, match[1], flags=re.DOTALL)
             elif match := self.take(r"'([^']*)'"):
                 word = (word or "") + match[1]
             elif word is None and self.take(r"#[^\n]*"):
@@ -157,7 +187,8 @@ class Scanner:
                 elif self.take(r"&?[<>]+[&|]?"):
                     redirected = True  # The next word is its target, not an argument.
                 else:
-                    operator = self.take(".")[0]
+                    operator = self.text[self.position]
+                    self.position += 1
                     if operator == ")" and nested:
                         return
                     if operator == "(":
@@ -179,7 +210,7 @@ class Scanner:
 
 
 def skips_hooks(command: str) -> bool:
-    """Whether a shell command line runs a `git commit` that skips the hooks."""
+    """Whether a shell command line runs a git commit or push that skips the hooks."""
     scanner = Scanner(command)
     scanner.scan()
     for words in scanner.commands:
@@ -190,12 +221,12 @@ def skips_hooks(command: str) -> bool:
 
 
 def main() -> int:
-    command = json.load(sys.stdin).get("tool_input", {}).get("command", "")
+    command: str = json.load(sys.stdin).get("tool_input", {}).get("command", "")
     if not skips_hooks(command):
         return 0
     print(
-        "Blocked: `git commit --no-verify` (-n) skips the secret scan and linters in "
-        "prek.toml. Commit without it and fix whatever the hooks report.",
+        "Blocked: --no-verify (or `git commit -n`) skips the secret scans and linters in "
+        "prek.toml. Run git without it and fix whatever the hooks report.",
         file=sys.stderr,
     )
     return 2

@@ -139,6 +139,7 @@ request:
 | GitHub Actions (commit SHAs) | Dependabot, one grouped PR a week |
 | Add-on Python dependencies (`pyproject.toml`, `uv.lock`) | Dependabot |
 | The Sleeptracker test environment (`tests/sleeptracker`), and through its test harness the Home Assistant version the tests run on | Dependabot, one grouped PR |
+| The Claude Code hooks' test environment (`tests/claude_hooks`) | Dependabot |
 | The uv image the two Python add-ons build with | Dependabot, one PR for both Dockerfiles |
 | prek, the hook runner | Follows the `j178/prek-action` pin: CI installs the newest prek that action release has a checksum for |
 | prek hooks (`prek.toml`) | **Pins** workflow |

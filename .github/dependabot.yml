@@ -6,7 +6,7 @@
 #   comments), grouped into one PR a week;
 # - each add-on's Python dependencies (pyproject.toml + uv.lock, runtime and
 #   the CI-only `test` group alike);
-# - the test environment of the custom integration under tests/;
+# - the test environments under tests/ (custom integration, Claude Code hooks);
 # - the uv image the Python add-ons' Dockerfiles build with, and the Node and
 #   Go images Homebox is built with.
 #
@@ -90,6 +90,14 @@ updates:
       sleeptracker-tests:
         patterns:
           - "*"
+
+  # The Claude Code hooks' test environment (pytest only).
+  - package-ecosystem: uv
+    directory: /tests/claude_hooks
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
 
   # Both Python add-ons build with the same uv image and CI requires them to agree
   # (the tests run on the uv version the Dockerfiles pin), so the two

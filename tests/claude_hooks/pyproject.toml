@@ -1,0 +1,19 @@
+# Test environment for the Claude Code hooks (.claude/hooks), managed with uv
+# like the add-ons'. uv.lock pins every package and its hashes; refresh it with
+# `uv lock` after editing this file. Run the tests from the repository root with:
+#
+#   uv run --project tests/claude_hooks --locked \
+#     pytest -c tests/claude_hooks/pytest.ini tests/claude_hooks
+#
+# The hooks themselves use only the standard library.
+[project]
+name = "claude-hooks-tests"
+version = "0.0.0"
+description = "Test environment for the Claude Code hooks"
+requires-python = ">=3.11"
+dependencies = [
+  "pytest==9.2.0",
+]
+
+[tool.uv]
+package = false
